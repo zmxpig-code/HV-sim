@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>液体杂质桥接与气泡击穿仿真</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f0f0f0;
+            margin: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+        .container {
+            display: flex;
+            background-color: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            gap: 20px;
+        }
+        canvas {
+            background-color: white;
+            border: 2px solid #333;
+            border-radius: 5px;
+        }
+        .controls {
+            display: flex;
+            flex-direction: column;
+            width: 250px;
+            gap: 15px;
+        }
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+        label {
+            font-size: 14px;
+            font-weight: bold;
+            color: #333;
+        }
+        input[type="number"] {
+            padding: 8px;
+            font-size: 14px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+        }
+        button {
+            padding: 10px;
+            font-size: 14px;
+            font-weight: bold;
+            color: white;
+            background-color: #007bff;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        button:hover {
+            background-color: #0056b3;
+        }
+        button.pause { background-color: #ff9800; }
+        button.pause:hover { background-color: #e68a00; }
+        button.reset { background-color: #dc3545; }
+        button.reset:hover { background-color: #c82333; }
+        .stats {
+            background-color: #f8f9fa;
+            padding: 10px;
+            border-radius: 5px;
+            font-size: 13px;
+            line-height: 1.8;
+            color: #444;
+            border: 1px solid #eee;
+        }
+        .phase-indicator {
+            font-weight: bold;
+            color: #d32f2f;
+        }
+    </style>
+    <link rel="stylesheet" href="./sim-overlay.css">
+</head>
+<body>
+
+<div class="container">
+    <canvas id="simCanvas" width="600" height="600"></canvas>
+    
+    <div class="controls">
+        <div class="control-group">
+            <label for="fiberCount">初始纤维数量 (M):</label>
+            <input type="number" id="fiberCount" value="150" min="10" max="600">
+        </div>
+        
+        <button id="btnStart">开始仿真</button>
+        <button id="btnPause" class="pause">暂停</button>
+        <button id="btnReset" class="reset">重置</button>
+
+        <div class="stats">
+            <div><strong>实时状态:</strong></div>
+            <div>阶段: <span id="statPhase" class="phase-indicator">未开始</span></div>
+            <div>总纤维数: <span id="statFibers">0</span></div>
+            <div>电子数量: <span id="statElectrons">0</span></div>
+            <div>正离子数量: <span id="statIons">0</span></div>
+        </div>
+    </div>
+</div>
+
+<script src="./sim-overlays.js"></script>
+<script>
+    const canvas = document.getElementById('simCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    const btnStart = document.getElementById('btnStart');
+    const btnPause = document.getElementById('btnPause');
+    const btnReset = document.getElementById('btnReset');
+    const inputFiberCount = document.getElementById('fiberCount');
+    
+    const statPhase = document.getElementById('statPhase');
+    const statFibers = document.getElementById('statFibers');
+    const statElectrons = document.getElementById('statElectrons');
+    const statIons = document.getElementById('statIons');
+
+    const WIDTH = canvas.width;
+    const HEIGHT = canvas.height;
+    const ELECTRODE_HEIGHT = 20; 
+    
+    let isRunning = false;
+    let animationId;
+    let currentPhase = 0; 
+    let phaseTimer = 0;
+    let bridgeX = WIDTH / 2; // 贯通发生时的X坐标中心
+
+    let fibers = [];
+    let bubbles = [];
+    let electrons = [];
+    let ions = [];
+
+    const random = (min, max) => Math.random() * (max - min) + min;
+
+    class Fiber {
+        constructor() {
+            this.x = random(50, WIDTH - 50);
+            this.y = random(ELECTRODE_HEIGHT + 20, HEIGHT - ELECTRODE_HEIGHT - 20);
+            this.length = random(12, 16);
+            this.width = random(1.5, 2.5);
+            this.angle = random(0, Math.PI * 2); 
+            
+            // 状态：0=游离, 1=连接阳极的树枝, 2=连接阴极的树枝
+            this.state = 0; 
+            this.vx = 0;
+            this.vy = 0;
+            this.targetAngleOffset = random(-0.1, 0.1); // 微小的垂直偏差
+        }
+
+        update() {
+            if (currentPhase !== 1) return;
+
+            // 1. 极化：趋向垂直
+            let targetAngle = Math.PI / 2 + this.targetAngleOffset;
+            let angleDiff = targetAngle - this.angle;
+            while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+            while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+            this.angle += angleDiff * 0.1;
+
+            if (this.state === 0) { // 游离态
+                // 向中心高场强区漂移，避免周围出现散乱的孤岛
+                this.vx = (WIDTH / 2 - this.x) * 0.01 + random(-0.5, 0.5);
+                this.vy = random(-1, 1);
+
+                // 电极强场吸引
+                if (this.y < ELECTRODE_HEIGHT + 30) this.vy -= 1;
+                if (this.y > HEIGHT - ELECTRODE_HEIGHT - 30) this.vy += 1;
+
+                this.x += this.vx;
+                this.y += this.vy;
+
+                // 物理边界限制
+                this.x = Math.max(10, Math.min(WIDTH - 10, this.x));
+                this.y = Math.max(ELECTRODE_HEIGHT, Math.min(HEIGHT - ELECTRODE_HEIGHT, this.y));
+
+                // 检测是否触碰电极（限制只有中心区域的纤维能作为根节点锚定，集中搭接）
+                if (Math.abs(this.x - WIDTH / 2) < 80) {
+                    if (this.y - this.length / 2 <= ELECTRODE_HEIGHT + 2) {
+                        this.state = 1; this.y = ELECTRODE_HEIGHT + this.length / 2;
+                    } else if (this.y + this.length / 2 >= HEIGHT - ELECTRODE_HEIGHT - 2) {
+                        this.state = 2; this.y = HEIGHT - ELECTRODE_HEIGHT - this.length / 2;
+                    }
+                }
+
+                // 检测是否触碰已生长的树枝端点（首尾咬合）
+                if (this.state === 0) {
+                    let myTopY = this.y - this.length / 2;
+                    let myBotY = this.y + this.length / 2;
+                    
+                    let minDist = Infinity;
+                    let bestAnchored = null;
+                    let attachToTopBranch = false;
+
+                    for (let f of fibers) {
+                        if (f.state === 1) { // 连接阳极的树枝，找它的下端点
+                            let tipX = f.x;
+                            let tipY = f.y + f.length / 2;
+                            let d = Math.hypot(this.x - tipX, myTopY - tipY);
+                            if (d < minDist) { minDist = d; bestAnchored = f; attachToTopBranch = true; }
+                        } else if (f.state === 2) { // 连接阴极的树枝，找它的上端点
+                            let tipX = f.x;
+                            let tipY = f.y - f.length / 2;
+                            let d = Math.hypot(this.x - tipX, myBotY - tipY);
+                            if (d < minDist) { minDist = d; bestAnchored = f; attachToTopBranch = false; }
+                        }
+                    }
+
+                    // 如果端点距离足够近，触发捕捉！
+                    if (minDist < this.length * 1.5) {
+                        this.state = bestAnchored.state;
+                        // 强制定位到树枝端点，加入水平微小错位模拟曲折链条
+                        this.x = bestAnchored.x + random(-2, 2); 
+                        if (attachToTopBranch) {
+                            this.y = bestAnchored.y + this.length * 0.8; // 20% 重叠搭接
+                        } else {
+                            this.y = bestAnchored.y - this.length * 0.8;
+                        }
+                        this.vx = 0; this.vy = 0;
+                    }
+                }
+            } else {
+                // 已固定的树枝只保留微小热震动
+                this.angle += random(-0.02, 0.02);
+            }
+        }
+
+        draw(ctx) {
+            ctx.save();
+            ctx.translate(this.x, this.y);
+            ctx.rotate(this.angle);
+            // 锚定后颜色加深
+            if (this.state === 0) ctx.fillStyle = '#795548'; 
+            else ctx.fillStyle = '#3e2723'; 
+            ctx.fillRect(-this.length / 2, -this.width / 2, this.length, this.width);
+            ctx.restore();
+        }
+    }
+
+    class Bubble {
+        constructor(x, y) {
+            this.x = x;
+            this.y = y;
+            this.rx = 1.5; 
+            this.ry = 3; 
+        }
+
+        update() {
+            if (currentPhase === 2) {
+                // 【修改点】大幅降低气泡生长速度，使过程变慢
+                this.ry += random(0.05, 0.15); // 原为 0.2~0.6
+                this.rx += random(0.01, 0.04); // 原为 0.05~0.15
+            }
+        }
+
+        draw(ctx) {
+            ctx.beginPath();
+            ctx.ellipse(this.x, this.y, this.rx, this.ry, 0, 0, Math.PI * 2);
+            
+            // 【修改点】让气泡更明显：提高不透明度，并添加淡淡的灰色边框凸显轮廓
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.85)'; 
+            ctx.fill();
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = 'rgba(180, 180, 180, 0.6)';
+            ctx.stroke();
+        }
+    }
+
+    class Particle {
+        constructor(x, y, isElectron) {
+            this.x = x;
+            this.y = y;
+            this.isElectron = isElectron;
+            
+            // 物理守恒：电子速度比离子快约 5 倍
+            if (this.isElectron) {
+                this.radius = random(1, 1.5);
+                this.color = '#0066ff'; 
+                this.vy = -5; // 电子向上 (阳极)
+                this.vx = random(-1, 1); 
+            } else {
+                this.radius = random(3, 4);
+                this.color = '#ff0000'; 
+                this.vy = 1;  // 离子向下 (阴极)
+                this.vx = random(-0.3, 0.3); 
+            }
+        }
+
+        update() {
+            this.x += this.vx;
+            this.y += this.vy;
+        }
+
+        draw(ctx) {
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+            ctx.fillStyle = this.color;
+            ctx.fill();
+        }
+    }
+
+    function initSimulation() {
+        fibers = [];
+        bubbles = [];
+        electrons = [];
+        ions = [];
+        phaseTimer = 0;
+        currentPhase = 0; 
+        isRunning = false;
+        
+        let m = parseInt(inputFiberCount.value) || 150;
+        for (let i = 0; i < m; i++) {
+            fibers.push(new Fiber());
+        }
+        
+        statPhase.innerText = "就绪 (未开始)";
+        updateStats();
+        drawSimulation();
+    }
+
+    // 在气泡范围内产生电离的辅助函数
+    function generateIonizationInBubbles(spawnRate) {
+        if (bubbles.length === 0 || electrons.length > 1500) return; // 截断机制防卡死
+        
+        for(let i = 0; i < spawnRate; i++) {
+            let b = bubbles[Math.floor(Math.random() * bubbles.length)];
+            let angle = random(0, Math.PI * 2);
+            let r = Math.sqrt(Math.random()); 
+            let genX = b.x + r * b.rx * Math.cos(angle);
+            let genY = b.y + r * b.ry * Math.sin(angle);
+            
+            electrons.push(new Particle(genX, genY, true));
+            ions.push(new Particle(genX, genY, false));
+        }
+    }
+
+    function updateSimulation() {
+        if (currentPhase === 0) return;
+        phaseTimer++;
+
+        // --- 阶段 1：向中心靠拢，首尾搭接成桥 ---
+        if (currentPhase === 1) {
+            fibers.forEach(f => f.update());
+
+            // 检查阳极树枝和阴极树枝是否碰头 (贯通两极)
+            let bridged = false;
+            for (let f1 of fibers) {
+                if (f1.state === 1) {
+                    for (let f2 of fibers) {
+                        if (f2.state === 2) {
+                            // 两条相向生长的树枝端点接触
+                            let d = Math.hypot(f1.x - f2.x, f1.y - f2.y);
+                            if (d < f1.length * 1.5) {
+                                bridged = true;
+                                bridgeX = (f1.x + f2.x) / 2; // 提取桥接中心的横坐标
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (bridged) break;
+            }
+
+            if (bridged) {
+                currentPhase = 2;
+                phaseTimer = 0; 
+                statPhase.innerText = "阶段2：树枝贯通！通道发热生成气泡与初级电离...";
+                
+                // 沿贯通的中心轴线生成气泡
+                for(let i = 1; i <= 8; i++) {
+                    let spacing = (HEIGHT - 2 * ELECTRODE_HEIGHT) / 9;
+                    bubbles.push(new Bubble(bridgeX + random(-3, 3), ELECTRODE_HEIGHT + spacing * i));
+                }
+            }
+        }
+
+        // --- 阶段 2：气泡生长合并，同步发生初级碰撞电离 ---
+        if (currentPhase === 2) {
+            bubbles.forEach(b => b.update());
+            
+            // 【修改点】由于气泡生长变慢了，电离频率相应降低，避免粒子过早爆满
+            if (phaseTimer % 3 === 0) {
+                generateIonizationInBubbles(1); 
+            }
+            
+            let minY = Math.min(...bubbles.map(b => b.y - b.ry));
+            let maxY = Math.max(...bubbles.map(b => b.y + b.ry));
+            
+            // 气泡纵向生长连通阴阳两极，停止扩展，进入击穿阶段
+            // 放宽判断时间，适应更慢的生长速度
+            if (minY <= ELECTRODE_HEIGHT && maxY >= HEIGHT - ELECTRODE_HEIGHT && phaseTimer > 200) {
+                currentPhase = 3;
+                phaseTimer = 0; 
+                statPhase.innerText = "阶段3：气泡桥贯穿，气道扩展停止，剧烈电离击穿！";
+            }
+        }
+
+        // --- 阶段 3：气泡形态固化，内部发生剧烈电离放电 ---
+        if (currentPhase === 3) {
+            if (phaseTimer < 400) {
+                generateIonizationInBubbles(12); // 放电急剧增强
+            } else {
+                statPhase.innerText = "阶段4：放电稳定";
+            }
+        }
+
+        // 更新粒子并处理电极吸收（越界销毁）
+        electrons.forEach(e => e.update());
+        ions.forEach(i => i.update());
+
+        electrons = electrons.filter(e => e.y > ELECTRODE_HEIGHT && e.x > 0 && e.x < WIDTH);
+        ions = ions.filter(i => i.y < HEIGHT - ELECTRODE_HEIGHT && i.x > 0 && i.x < WIDTH);
+        
+        updateStats();
+    }
+
+    function drawSimulation() {
+        ctx.clearRect(0, 0, WIDTH, HEIGHT);
+
+        // 半透明液体背景
+        ctx.fillStyle = 'rgba(173, 216, 230, 0.4)';
+        ctx.fillRect(0, ELECTRODE_HEIGHT, WIDTH, HEIGHT - 2 * ELECTRODE_HEIGHT);
+
+        // 阳极 (+)
+        ctx.fillStyle = '#ffcc00'; 
+        ctx.fillRect(0, 0, WIDTH, ELECTRODE_HEIGHT);
+        ctx.fillStyle = 'black';
+        ctx.font = '14px Arial';
+        ctx.fillText("阳极 (+)", 10, 15);
+
+        // 阴极 (-)
+        ctx.fillStyle = '#888888'; 
+        ctx.fillRect(0, HEIGHT - ELECTRODE_HEIGHT, WIDTH, ELECTRODE_HEIGHT);
+        ctx.fillStyle = 'white';
+        ctx.fillText("阴极 (-)", 10, HEIGHT - 5);
+
+        // 绘制层次：气泡 -> 纤维 -> 粒子
+        bubbles.forEach(b => b.draw(ctx));
+        fibers.forEach(f => f.draw(ctx));
+        ions.forEach(i => i.draw(ctx));
+        electrons.forEach(e => e.draw(ctx));
+    }
+
+    function updateStats() {
+        statFibers.innerText = fibers.length;
+        statElectrons.innerText = electrons.length;
+        statIons.innerText = ions.length;
+    }
+
+    function loop() {
+        if (!isRunning) return;
+        updateSimulation();
+        drawSimulation();
+        animationId = requestAnimationFrame(loop);
+    }
+
+    inputFiberCount.addEventListener('change', () => {
+        if (!isRunning) initSimulation();
+    });
+
+    btnStart.addEventListener('click', () => {
+        if (!isRunning) {
+            if (currentPhase === 0) {
+                currentPhase = 1;
+                statPhase.innerText = "阶段1：纤维向高场强区漂移，首尾捕捉搭接...";
+            }
+            isRunning = true;
+            loop();
+        }
+    });
+
+    btnPause.addEventListener('click', () => {
+        isRunning = false;
+        cancelAnimationFrame(animationId);
+        if (currentPhase > 0) statPhase.innerText += " (已暂停)";
+    });
+
+    btnReset.addEventListener('click', () => {
+        isRunning = false;
+        cancelAnimationFrame(animationId);
+        initSimulation(); 
+    });
+
+    initSimulation();
+
+</script>
+</body>
+</html>

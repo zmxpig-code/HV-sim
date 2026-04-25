@@ -1,0 +1,14 @@
+{
+  "name": "hv-sim-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "High voltage technology knowledge graph and teaching platform backend",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "start:port": "node server.js --port 8080"
+  },
+  "engines": {
+    "node": ">=16"
+  }
+}

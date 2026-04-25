@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>带间隙阀式避雷器：高仿真全密封变压器保护模拟</title>
+    <style>
+        :root {
+            --bg-color: #f4f7f9;
+            --wire-gray: #2c3e50;
+            --ac-blue: #3498db;
+            --surge-red: #e74c3c;
+            --arc-core: #ffffff; 
+            --arc-glow: #00e5ff;
+            --earth-green: #27ae60;
+            --sic-color: #d35400; 
+        }
+        body { font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; background: var(--bg-color); display: flex; flex-direction: column; align-items: center; padding: 20px; color: #2c3e50; transition: background 0.1s; margin: 0; }
+        .container { background: white; padding: 30px; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.08); width: 95%; max-width: 1150px; }
+        .title-bar { text-align: center; margin-bottom: 25px; }
+        .title-bar h2 { margin-bottom: 5px; color: #1a252f; }
+        .display-grid { display: grid; grid-template-columns: 1fr 1.1fr; gap: 30px; }
+        canvas { display: block; margin: 0 auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; width: 100%; height: auto; box-shadow: inset 0 0 10px rgba(0,0,0,0.02); }
+        #waveCanvas { background: #fdfdfd; }
+        .controls { display: flex; justify-content: center; margin: 25px 0; gap: 15px; }
+        button { 
+            padding: 16px 45px; font-size: 18px; cursor: pointer; border: none; border-radius: 30px; 
+            background: #2c3e50; color: white; font-weight: bold; transition: 0.3s;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+        }
+        button:hover { transform: translateY(-3px); box-shadow: 0 6px 20px rgba(0,0,0,0.3); }
+        button:active { transform: translateY(0); }
+        #surgeBtn:hover { background: #000; }
+        #pauseBtn { background: #e67e22; }
+        #pauseBtn:hover { background: #d35400; }
+        .info-panel { padding: 20px; border-radius: 8px; background: #f8fafc; border-left: 6px solid var(--ac-blue); line-height: 1.6; }
+        .flash { background: #fff !important; } 
+    </style>
+    <link rel="stylesheet" href="./sim-overlay.css">
+</head>
+<body>
+
+<div class="container">
+    <div class="title-bar">
+        <h2>带间隙阀式避雷器：高仿真变压器保护物理过程模拟</h2>
+    </div>
+    
+    <div class="display-grid">
+        <div>
+            <strong style="display:block;margin-bottom:8px; color:#34495e;">1. 形象化物理结构与凸显击穿能量泄放图</strong>
+            <canvas id="mainCanvas" width="520" height="330"></canvas>
+            
+            <strong style="display:block;margin-bottom:8px;margin-top:15px; color:#34495e;">2. 节点电压波形 (U-t)</strong>
+            <canvas id="waveCanvas" width="520" height="150"></canvas>
+        </div>
+
+        <div>
+            <strong style="display:block;margin-bottom:8px; color:#34495e;">3. 阀式避雷器非线性伏安特性曲线 (U-I)</strong>
+            <canvas id="viCanvas" width="550" height="420"></canvas>
+        </div>
+    </div>
+
+    <div class="controls">
+        <button id="surgeBtn" onclick="triggerSurge()">⚡ 模拟雷电过电压冲击</button>
+        <button id="pauseBtn" onclick="togglePause()">⏸ 暂停仿真</button>
+    </div>
+
+    <div class="info-panel" id="info">
+        <strong id="stateTitle" style="color:var(--main-blue); font-size:1.2em;">状态：正常工频监视模式</strong>
+        <p id="stateDesc" style="margin-top:8px;">在正常工频电压下，空气间隙起隔离作用，支路断开。全密封式电力变压器安全运行。观察右侧曲线：电压较低时，SiC 阀片若无间隙保护，将允许较大漏电流通过。由于间隙存在，此时避雷器总电流为 0。</p>
+    </div>
+</div>
+
+<script src="./sim-overlays.js"></script>
+<script>
+    const mCanvas = document.getElementById('mainCanvas'); const mctx = mCanvas.getContext('2d');
+    const wCanvas = document.getElementById('waveCanvas'); const wctx = wCanvas.getContext('2d');
+    const vCanvas = document.getElementById('viCanvas'); const vctx = vCanvas.getContext('2d');
+
+    let state = 'NORMAL'; 
+    let timer = 0, frame = 0, waveData = [];
+    let isPaused = false;
+    
+    const OX = 50, OY = 370; 
+    const SHIFT_I = 90; 
+    const curveC = 50;  
+    const U_n = 180;    
+
+    function togglePause() {
+        isPaused = !isPaused;
+        const btn = document.getElementById('pauseBtn');
+        if (isPaused) {
+            btn.innerHTML = "▶ 继续仿真";
+            btn.style.background = "#27ae60";
+        } else {
+            btn.innerHTML = "⏸ 暂停仿真";
+            btn.style.background = "#e67e22";
+        }
+    }
+
+    function triggerSurge() {
+        if (state !== 'NORMAL') return;
+        state = 'STRIKE';
+        timer = 0;
+        
+        if (isPaused) togglePause();
+        
+        document.body.classList.add('flash');
+        setTimeout(() => document.body.classList.remove('flash'), 100);
+
+        updateUI("⚡ 间隙击穿：大电流泄放", "雷击发生！球间隙形成极度凸显的<span style='color:#00e5ff; font-weight:bold;'>浅蓝色等离子体电弧</span>。SiC 阀片由于非线性特性，电阻暴降，工作点顺着曲线飙升，泄放雷击能量。", "#c0392b");
+    }
+
+    function updateUI(t, d, c) {
+        document.getElementById('stateTitle').innerText = "状态：" + t;
+        document.getElementById('stateTitle').style.color = c;
+        document.getElementById('stateDesc').innerHTML = d;
+    }
+
+    function drawTransformer(cx, cy) {
+        mctx.fillStyle = "#2c3e50";
+        mctx.fillRect(cx - 75, cy, 150, 12);
+        
+        mctx.fillStyle = "#7f8c8d";
+        for(let i=0; i<6; i++) {
+            mctx.fillRect(cx - 95, cy - 75 + i*11, 25, 7); 
+            mctx.fillRect(cx + 70, cy - 75 + i*11, 25, 7); 
+        }
+        mctx.fillRect(cx - 100, cy - 80, 8, 70); 
+        mctx.fillRect(cx + 92, cy - 80, 8, 70);
+
+        let grad = mctx.createLinearGradient(cx - 70, cy - 95, cx + 70, cy - 95);
+        grad.addColorStop(0, "#7f8c8d");
+        grad.addColorStop(0.2, "#bdc3c7");
+        grad.addColorStop(0.5, "#ffffff");
+        grad.addColorStop(0.8, "#bdc3c7");
+        grad.addColorStop(1, "#7f8c8d");
+        mctx.fillStyle = grad;
+        mctx.fillRect(cx - 70, cy - 95, 140, 95);
+        mctx.strokeStyle = "#34495e"; mctx.lineWidth = 1.5;
+        mctx.strokeRect(cx - 70, cy - 95, 140, 95);
+        
+        mctx.strokeStyle = "rgba(44, 62, 80, 0.25)"; mctx.lineWidth = 1.5;
+        for(let i=1; i<=3; i++) {
+            mctx.beginPath(); mctx.moveTo(cx-70, cy - i*22); mctx.lineTo(cx+70, cy - i*22); mctx.stroke();
+        }
+
+        mctx.fillStyle = "#576574";
+        mctx.beginPath();
+        mctx.moveTo(cx - 75, cy - 95);
+        mctx.lineTo(cx + 75, cy - 95);
+        mctx.lineTo(cx + 68, cy - 108);
+        mctx.lineTo(cx - 68, cy - 108);
+        mctx.closePath();
+        mctx.fill(); mctx.stroke();
+
+        mctx.fillStyle = "#e74c3c"; 
+        mctx.fillRect(cx + 45, cy - 115, 14, 7);
+        mctx.fillStyle = "#bdc3c7";
+        mctx.fillRect(cx + 49, cy - 108, 6, 5);
+
+        mctx.fillStyle = "#2c3e50"; mctx.fillRect(cx - 28, cy - 60, 56, 24);
+        mctx.fillStyle = "#f1c40f"; mctx.font = "bold 12px Arial"; mctx.fillText("变压器", cx - 18, cy - 44);
+
+        for(let i=0; i<3; i++) {
+            let bx = cx - 36 + i*36; 
+            let by = cy - 108;       
+            
+            mctx.fillStyle = "#2c3e50"; mctx.fillRect(bx - 12, by - 6, 24, 6);
+            
+            mctx.fillStyle = "#8d4e24"; mctx.fillRect(bx - 6, by - 48, 12, 45);
+            
+            for(let j=0; j<4; j++) {
+                mctx.beginPath(); 
+                mctx.ellipse(bx, by - 12 - j*9, 15, 3.5, 0, 0, Math.PI*2); 
+                mctx.fillStyle = "#a0522d"; mctx.fill(); 
+                mctx.strokeStyle = "#5d4037"; mctx.lineWidth = 1; mctx.stroke();
+                mctx.beginPath(); mctx.ellipse(bx, by - 13 - j*9, 13, 1.5, 0, 0, Math.PI*2);
+                mctx.strokeStyle = "rgba(255,255,255,0.25)"; mctx.stroke();
+            }
+            
+            mctx.fillStyle = "#f1c40f"; mctx.fillRect(bx - 4, by - 53, 8, 5);
+            mctx.strokeStyle = "#d35400"; mctx.strokeRect(bx - 4, by - 53, 8, 5);
+        }
+    }
+
+    function drawSystem() {
+        mctx.clearRect(0,0,520,330);
+        frame++;
+        
+        mctx.strokeStyle = "var(--wire-gray)"; mctx.lineWidth = 4;
+        mctx.beginPath(); mctx.moveTo(30, 40); mctx.lineTo(480, 40); mctx.stroke();
+        
+        const arresterX = 180;
+        const trafoCX = 405; 
+        const trafoCY = 265; 
+        drawTransformer(trafoCX, trafoCY);
+        
+        mctx.fillStyle = "#1a252f";
+        mctx.beginPath(); mctx.arc(arresterX, 40, 5.5, 0, Math.PI*2); mctx.fill();
+        mctx.beginPath(); mctx.arc(trafoCX, 40, 5.5, 0, Math.PI*2); mctx.fill();
+
+        mctx.beginPath(); mctx.moveTo(arresterX, 40); mctx.lineTo(arresterX, 80); mctx.stroke();
+        mctx.beginPath(); mctx.moveTo(trafoCX, 40); mctx.lineTo(trafoCX, 104); mctx.stroke();
+
+        mctx.fillStyle = "#bdc3c7"; mctx.lineWidth = 2;
+        mctx.beginPath(); mctx.arc(arresterX, 90, 10, 0, Math.PI*2); mctx.fill(); mctx.stroke(); 
+        mctx.beginPath(); mctx.arc(arresterX, 135, 10, 0, Math.PI*2); mctx.fill(); mctx.stroke(); 
+        
+        mctx.beginPath(); mctx.moveTo(arresterX, 145); mctx.lineTo(arresterX, 160); mctx.stroke(); 
+        
+        mctx.strokeStyle = "#d35400";
+        let valveBottomY = 0;
+        for(let i=0; i<3; i++) {
+            let by = 160 + i*18;
+            let valGrad = mctx.createLinearGradient(arresterX-25, by, arresterX+25, by);
+            valGrad.addColorStop(0, "#d35400");
+            valGrad.addColorStop(0.5, "#f39c12");
+            valGrad.addColorStop(1, "#d35400");
+            mctx.fillStyle = valGrad;
+            mctx.fillRect(arresterX-25, by, 50, 15);
+            mctx.strokeRect(arresterX-25, by, 50, 15);
+            valveBottomY = by + 15; 
+        }
+
+        mctx.fillStyle = "#d35400"; mctx.font = "bold 13px Arial";
+        mctx.fillText("SiC阀片", arresterX - 95, 180);
+        mctx.fillText("单元", arresterX - 85, 195);
+        mctx.beginPath(); mctx.lineWidth = 1.5; mctx.moveTo(arresterX - 45, 185); mctx.lineTo(arresterX - 30, 185); mctx.stroke();
+
+        mctx.strokeStyle = "var(--wire-gray)"; mctx.lineWidth = 2;
+        mctx.beginPath(); mctx.moveTo(arresterX, valveBottomY); mctx.lineTo(arresterX, 260); mctx.stroke();
+        
+        mctx.strokeStyle = "#27ae60";
+        for(let i=0; i<3; i++) {
+            mctx.beginPath(); mctx.moveTo(arresterX-15+i*4, 260+i*7); mctx.lineTo(arresterX+15-i*4, 260+i*7); mctx.stroke();
+        }
+
+        if (state === 'STRIKE' || state === 'FOLLOW') {
+            mctx.save();
+            mctx.shadowBlur = 20; mctx.shadowColor = "yellow";
+            mctx.fillStyle = `rgba(255, 255, 0, ${state==='STRIKE'?0.3:0.1})`;
+            mctx.fillRect(arresterX-25, 160, 50, 54);
+            
+            mctx.strokeStyle = "rgba(255, 0, 0, 0.7)"; mctx.lineWidth = 1.5;
+            for(let i=0; i<4; i++) {
+                mctx.beginPath(); mctx.setLineDash([5, 5]); mctx.lineDashOffset = -timer * 4 - i*10;
+                mctx.moveTo(arresterX - 20, 163 + i*14); mctx.lineTo(arresterX + 20, 163 + i*14); mctx.stroke();
+            }
+            mctx.setLineDash([]); mctx.restore();
+
+            mctx.save();
+            mctx.shadowBlur = 25; 
+            mctx.shadowColor = "var(--arc-glow)"; 
+            mctx.strokeStyle = "var(--arc-core)"; 
+            mctx.lineCap = "round"; mctx.lineJoin = "round";
+            mctx.lineWidth = state === 'STRIKE' ? 5.5 : 2.5; 
+            
+            mctx.beginPath();
+            mctx.moveTo(arresterX, 100);
+            for(let j=0; j<6; j++) {
+                let curY = 100 + j * 5;
+                let curX = arresterX + (Math.random() - 0.5) * 16;
+                mctx.lineTo(curX, curY);
+            }
+            mctx.lineTo(arresterX, 125);
+            mctx.stroke();
+            mctx.restore();
+        }
+    }
+
+    function drawVICurve() {
+        vctx.clearRect(0,0,550,420);
+        
+        const topY = 30; 
+        const rightX = 520; 
+
+        vctx.strokeStyle = "#333"; vctx.lineWidth = 2;
+        vctx.beginPath(); 
+        
+        vctx.moveTo(OX, OY); vctx.lineTo(OX, topY);
+        vctx.lineTo(OX - 4, topY + 10); 
+        vctx.moveTo(OX, topY); vctx.lineTo(OX + 4, topY + 10);
+        
+        vctx.moveTo(OX, OY); vctx.lineTo(rightX, OY);
+        vctx.lineTo(rightX - 10, OY - 4); 
+        vctx.moveTo(rightX, OY); vctx.lineTo(rightX - 10, OY + 4);
+        vctx.stroke();
+        
+        vctx.font = "bold 14px Arial"; vctx.fillStyle = "#333";
+        vctx.textAlign = "center";
+        vctx.fillText("电压 U (kV)", OX, 15); 
+        
+        vctx.textAlign = "right";
+        vctx.fillText("电流 I (kA)", rightX, OY + 30);
+        vctx.fillText("0", OX - 8, OY + 15); 
+        
+        vctx.textAlign = "left"; 
+
+        vctx.setLineDash([4,4]); vctx.strokeStyle = "#95a5a6"; vctx.lineWidth = 2;
+        vctx.beginPath();
+        for(let u=0; u<=300; u+=5) {
+            let i = Math.pow(u/220, 1/0.04) * 10; 
+            if (i > 450) break;
+            if(u===0) vctx.moveTo(OX + i, OY - u);
+            else vctx.lineTo(OX + i, OY - u);
+        }
+        vctx.stroke();
+        vctx.fillStyle = "#7f8c8d"; vctx.font = "12px Arial";
+        vctx.fillText("ZnO 曲线 (理想，漏电流极小)", OX + 15, OY - 240);
+
+        vctx.setLineDash([]); vctx.strokeStyle = "#d35400"; vctx.lineWidth = 3;
+        vctx.beginPath();
+        for(let i=0; i<=350; i++) {
+            let u = curveC * Math.pow(i, 0.25); 
+            if(i===0) vctx.moveTo(OX + SHIFT_I, OY);
+            else vctx.lineTo(OX + SHIFT_I + i, OY - u);
+        }
+        vctx.stroke();
+        vctx.fillStyle = "#d35400";
+        vctx.fillText("SiC 曲线 (整体大幅右移)", OX + SHIFT_I + 60, OY - 140);
+
+        const uLineY = OY - U_n;
+        vctx.setLineDash([2,2]); vctx.strokeStyle = "#3498db";
+        vctx.beginPath(); vctx.moveTo(OX, uLineY); vctx.lineTo(OX+440, uLineY); vctx.stroke();
+        vctx.fillStyle = "#2980b9"; vctx.fillText("工频相电压水平 (U_n)", OX - 45, uLineY - 10);
+        vctx.setLineDash([]);
+
+        const sicI_at_Un = Math.pow(U_n/curveC, 4);
+
+        if (state === 'NORMAL') {
+            vctx.fillStyle = "#27ae60";
+            vctx.beginPath(); vctx.arc(OX, uLineY, 7, 0, Math.PI*2); vctx.fill();
+            
+            vctx.strokeStyle = "#c0392b"; vctx.lineWidth = 2;
+            vctx.beginPath(); vctx.arc(OX + SHIFT_I + sicI_at_Un, uLineY, 7, 0, Math.PI*2); vctx.stroke();
+            
+            vctx.fillStyle = "#e74c3c"; vctx.font = "11px Arial";
+            vctx.fillText("← 有间隙时电流为0", OX + 15, uLineY + 5);
+            vctx.fillText("若无间隙将在此处产生大漏流 ↓", OX + SHIFT_I + sicI_at_Un - 65, uLineY - 15);
+
+        } else {
+            if (!isPaused) timer++;
+            let currentI = 0, currentU = 0;
+            
+            if (state === 'STRIKE') {
+                currentU = 210 + 20 * Math.exp(-timer * 0.2);
+                let dynamicI = Math.pow(currentU / curveC, 4);
+                currentI = SHIFT_I + dynamicI;
+                
+                if (timer > 30) {
+                    state = 'FOLLOW'; timer = 0;
+                    updateUI("工频续流状态", "雷电过电压消失。工作点顺着曲线缓慢滑落，阀片泄放中，将续流限制在数百安培，等待间隙过零点熄弧。", "#f39c12");
+                }
+            } else if (state === 'FOLLOW') {
+                let elevatedU = U_n + 30 * Math.exp(-timer * 0.01); 
+                currentU = elevatedU + 3 * Math.sin(frame * 0.15); 
+                
+                let dynamicI = Math.pow(currentU / curveC, 4);
+                currentI = SHIFT_I + dynamicI;
+                
+                if (timer > 350 && Math.abs(Math.sin(frame*0.15)) < 0.1) {
+                    state = 'NORMAL';
+                    updateUI("状态：正常工频监视", "能量彻底泄放，工频交流过零，间隙切断续流！系统重新恢复安全隔离状态。", "#2980b9");
+                }
+            }
+
+            vctx.fillStyle = "#c0392b";
+            vctx.beginPath(); vctx.arc(OX + currentI, OY - currentU, 9, 0, Math.PI*2); vctx.fill();
+            vctx.strokeStyle = "rgba(192, 57, 43, 0.5)"; vctx.lineWidth = 1; vctx.setLineDash([2,2]);
+            vctx.beginPath(); vctx.moveTo(OX + currentI, OY); vctx.lineTo(OX + currentI, OY - currentU); vctx.lineTo(OX, OY - currentU); vctx.stroke();
+            vctx.setLineDash([]);
+        }
+    }
+
+    function drawWave() {
+        wctx.clearRect(0,0,520,150);
+        const cy = 75;
+        
+        wctx.strokeStyle = "#333";
+        wctx.lineWidth = 1.5;
+        wctx.beginPath();
+        
+        wctx.moveTo(20, 140); wctx.lineTo(20, 10);
+        wctx.lineTo(16, 15);
+        wctx.moveTo(20, 10); wctx.lineTo(24, 15);
+        
+        wctx.moveTo(20, cy); wctx.lineTo(510, cy);
+        wctx.lineTo(505, cy - 4);
+        wctx.moveTo(510, cy); wctx.lineTo(505, cy + 4);
+        wctx.stroke();
+
+        wctx.fillStyle = "#333";
+        wctx.font = "12px Arial";
+        wctx.fillText("u(V)", 28, 15);
+        wctx.fillText("t(s)", 490, cy - 8);
+
+        let v = 0;
+        let acAmplitude = 35; 
+
+        if (state === 'NORMAL') {
+            v = Math.sin(frame * 0.15) * acAmplitude;
+        } else if (state === 'STRIKE') {
+            v = 60 * Math.exp(-timer * 0.2) + Math.sin(frame * 0.15) * acAmplitude;
+        } else if (state === 'FOLLOW') {
+            let scaleMultiplier = (U_n + 30 * Math.exp(-timer * 0.01)) / U_n;
+            v = Math.sin(frame * 0.15) * (acAmplitude * scaleMultiplier) + (Math.random()-0.5)*8;
+        }
+
+        if (!isPaused) {
+            waveData.push(v);
+            if (waveData.length > 490) waveData.shift();
+        }
+        
+        wctx.beginPath(); wctx.strokeStyle = (state==='NORMAL')?"#2980b9":"#c0392b";
+        wctx.lineWidth = 2.5;
+        for(let i=0; i<waveData.length; i++) {
+            if(i===0) wctx.moveTo(20 + i, cy - waveData[i]);
+            else wctx.lineTo(20 + i, cy - waveData[i]);
+        }
+        wctx.stroke();
+    }
+
+    function loop() {
+        if (!isPaused) {
+            drawSystem(); 
+            drawVICurve(); 
+            drawWave(); 
+        }
+        requestAnimationFrame(loop);
+    }
+    loop();
+</script>
+
+</body>
+</html>

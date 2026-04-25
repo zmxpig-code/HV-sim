@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>ZnO 无间隙金属氧化物避雷器：工作原理与理想伏安特性</title>
+    <style>
+        :root {
+            --bg: #f4f7f6;
+            --main-blue: #2980b9;
+            --zno-teal: #16a085; /* ZnO 使用独特的蓝绿色系 */
+            --sic-gray: #bdc3c7;
+            --volt-red: #c0392b;
+            --text-dark: #2c3e50;
+        }
+        body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text-dark); display: flex; flex-direction: column; align-items: center; padding: 20px; }
+        .container { background: white; padding: 30px; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); width: 95%; max-width: 1150px; }
+        .grid-layout { display: grid; grid-template-columns: 1fr 1.1fr; gap: 30px; }
+        canvas { background: #fff; border: 1px solid #ddd; border-radius: 8px; width: 100%; height: auto; box-shadow: inset 0 0 10px rgba(0,0,0,0.02); }
+        .controls { text-align: center; margin: 30px 0; }
+        button { 
+            padding: 16px 45px; font-size: 18px; cursor: pointer; border: none; border-radius: 30px; 
+            background: var(--text-dark); color: white; font-weight: bold; transition: 0.3s;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+        }
+        button:hover { background: #000; transform: translateY(-2px); box-shadow: 0 6px 20px rgba(0,0,0,0.3); }
+        .info-panel { padding: 20px; border-radius: 8px; background: #fafafa; border-left: 6px solid var(--zno-teal); line-height: 1.6; }
+        .flash { background: #fff !important; }
+        .highlight { color: var(--volt-red); font-weight: bold; }
+    </style>
+    <link rel="stylesheet" href="./sim-overlay.css">
+</head>
+<body>
+
+<div class="container">
+    <h2 style="text-align:center; margin-bottom: 25px;">无间隙金属氧化锌 (ZnO) 避雷器：理想伏安特性模拟</h2>
+
+    <div class="grid-layout">
+        <div>
+            <strong style="display:block;margin-bottom:8px;">1. 物理结构 (无间隙，ZnO 阀片直接并联)</strong>
+            <canvas id="mainCanvas" width="500" height="300"></canvas>
+            
+            <strong style="display:block;margin-bottom:8px;margin-top:15px;">2. 母线电压波形 (U-t)</strong>
+            <canvas id="waveCanvas" width="500" height="150"></canvas>
+        </div>
+
+        <div>
+            <strong style="display:block;margin-bottom:8px;">3. 伏安特性 (U-I)：极小漏流与瞬间限压</strong>
+            <canvas id="viCanvas" width="550" height="490"></canvas>
+        </div>
+    </div>
+
+    <div class="controls">
+        <button onclick="triggerSurge()">⚡ 模拟雷电过电压冲击</button>
+    </div>
+
+    <div class="info-panel" id="info">
+        <strong id="stateTitle" style="color:var(--main-blue); font-size:1.2em;">状态：正常工频监视（无间隙直连）</strong>
+        <p id="stateDesc" style="margin-top:8px;">观察右图：ZnO 的伏安曲线（绿色）几乎紧贴着 Y 轴直线上升。在工频相电压下，流过 ZnO 阀片的漏电流仅为<strong>微安级别</strong>（红点稳停在Y轴）。由于正常状态下根本没有“大漏流”，所以<strong>完全不需要串联火花间隙</strong>。</p>
+    </div>
+</div>
+
+<script src="./sim-overlays.js"></script>
+<script>
+    const mCanvas = document.getElementById('mainCanvas'); const mctx = mCanvas.getContext('2d');
+    const wCanvas = document.getElementById('waveCanvas'); const wctx = wCanvas.getContext('2d');
+    const vCanvas = document.getElementById('viCanvas'); const vctx = vCanvas.getContext('2d');
+
+    let state = 'NORMAL'; 
+    let timer = 0, frame = 0, waveData = [];
+    
+    // VI图坐标系原点与核心数学参数
+    const OX = 60, OY = 440; 
+    const MAX_I = 400; // 横轴最大显示电流 (像素)
+    const U_n = 180;   // 设定的工频相电压水平高度
+    const U_ref = 260; // 额定雷击电流下的残压高度
+
+    // ZnO 的极度非线性方程: U = C * I^0.04
+    // 为了绘图平滑，我们反向映射：只要 U < 240，I 几乎就是 0。
+    function getU_ZnO(i) {
+        if (i <= 0) return 0;
+        return U_ref * Math.pow(i / MAX_I, 0.04);
+    }
+
+    // 辅助旧版 SiC 曲线，用于背景对比
+    function getU_SiC(i) {
+        return 60 * Math.pow((i + 120), 0.25); 
+    }
+
+    function triggerSurge() {
+        if (state !== 'NORMAL') return;
+        state = 'STRIKE';
+        timer = 0;
+        document.body.classList.add('flash');
+        setTimeout(() => document.body.classList.remove('flash'), 80);
+        updateUI("⚡ 雷电动作：大电流瞬间泄放", "雷电过电压导致工作点突破“拐点”，ZnO 阀片电阻瞬间暴降，红点拉至右侧泄放大电流。残压被死死压制在安全线上。", "#c0392b");
+    }
+
+    function updateUI(t, d, c) {
+        document.getElementById('stateTitle').innerText = "状态：" + t;
+        document.getElementById('stateTitle').style.color = c;
+        document.getElementById('stateDesc').innerHTML = d;
+    }
+
+    function drawSystem() {
+        mctx.clearRect(0,0,500,300);
+        frame++;
+        
+        // 1. 高压母线
+        mctx.strokeStyle = "#34495e"; mctx.lineWidth = 4;
+        mctx.beginPath(); mctx.moveTo(30, 40); mctx.lineTo(470, 40); mctx.stroke();
+        
+        // 2. 变压器
+        const tx = 360, ty = 140;
+        mctx.fillStyle = "#95a5a6"; mctx.fillRect(tx, ty, 100, 80); mctx.strokeRect(tx, ty, 100, 80);
+        for(let i=0; i<4; i++) mctx.strokeRect(tx+10+i*22, ty+10, 12, 60);
+        mctx.fillStyle = "#bdc3c7";
+        mctx.beginPath(); mctx.ellipse(tx+50, ty-10, 20, 6, 0, 0, Math.PI*2); mctx.fill(); mctx.stroke();
+        mctx.beginPath(); mctx.moveTo(tx+50, ty); mctx.lineTo(tx+50, ty-30); mctx.stroke();
+        mctx.beginPath(); mctx.moveTo(tx+50, 40); mctx.lineTo(tx+50, ty-30); mctx.stroke();
+
+        // 3. ZnO 避雷器（无间隙直连结构）
+        const gx = 180;
+        mctx.strokeStyle = "#34495e"; mctx.lineWidth = 3;
+        
+        // 高压引线直接连到阀片箱
+        mctx.beginPath(); mctx.moveTo(gx, 40); mctx.lineTo(gx, 110); mctx.stroke(); 
+        
+        // ZnO 阀片组件 (画得比 SiC 更密集，代表多片氧化锌串联)
+        mctx.fillStyle = "#16a085"; // 使用独特的蓝绿色代表 ZnO
+        mctx.fillRect(gx-30, 110, 60, 120);
+        mctx.strokeRect(gx-30, 110, 60, 120);
+        mctx.strokeStyle = "rgba(0,0,0,0.3)";
+        for(let i=1; i<=6; i++) {
+            mctx.beginPath(); mctx.moveTo(gx-30, 110+i*17); mctx.lineTo(gx+30, 110+i*17); mctx.stroke();
+        }
+        mctx.fillStyle = "#fff"; mctx.font = "13px Arial"; mctx.fillText("ZnO 阀片", gx-25, 175);
+        mctx.font = "11px Arial"; mctx.fillText("(无间隙)", gx-21, 190);
+
+        // 接地
+        mctx.strokeStyle = "#34495e"; mctx.lineWidth = 2;
+        mctx.beginPath(); mctx.moveTo(gx, 230); mctx.lineTo(gx, 260); mctx.stroke();
+        mctx.strokeStyle = "#27ae60";
+        for(let i=0; i<3; i++) {
+            mctx.beginPath(); mctx.moveTo(gx-15+i*4, 260+i*6); mctx.lineTo(gx+15-i*4, 260+i*6); mctx.stroke();
+        }
+
+        // 动作动画：ZnO内部导通
+        if (state === 'STRIKE') {
+            // 没有外部电弧，只有高压引线和阀片发光
+            mctx.save();
+            mctx.shadowBlur = 15; mctx.shadowColor = "white";
+            mctx.strokeStyle = "white"; mctx.lineWidth = 3;
+            mctx.beginPath(); mctx.moveTo(gx, 40); mctx.lineTo(gx, 110); mctx.stroke();
+            mctx.restore();
+            
+            mctx.fillStyle = `rgba(255, 255, 255, 0.4)`;
+            mctx.fillRect(gx-30, 110, 60, 120);
+        }
+    }
+
+    function drawVICurve() {
+        vctx.clearRect(0,0,550,490);
+        
+        // ================= 1. 坐标轴 =================
+        vctx.strokeStyle = "#2c3e50"; vctx.lineWidth = 2;
+        vctx.beginPath(); vctx.moveTo(OX, 20); vctx.lineTo(OX, OY); vctx.lineTo(520, OY); vctx.stroke();
+        vctx.font = "bold 14px Arial"; vctx.fillStyle = "#2c3e50";
+        vctx.fillText("电流 I (kA)", 440, OY + 30);
+        vctx.fillText("电压 U (kV)", 10, 30);
+        vctx.fillStyle = "#e74c3c";
+        vctx.fillText("0", OX - 15, OY + 15); 
+
+        // ================= 2. 绘制旧版 SiC 作为反面教材背景 =================
+        vctx.setLineDash([4,4]); vctx.strokeStyle = "rgba(189, 195, 199, 0.7)"; vctx.lineWidth = 2;
+        vctx.beginPath();
+        for(let i=0; i<=350; i++) {
+            let u = getU_SiC(i); 
+            if(i===0) vctx.moveTo(OX + 120, OY); // 模拟前一版的右移
+            else vctx.lineTo(OX + 120 + i, OY - u);
+        }
+        vctx.stroke();
+        vctx.fillStyle = "#95a5a6"; vctx.font = "12px Arial";
+        vctx.fillText("老式 SiC 曲线 (需间隙隔离)", OX + 250, OY - 140);
+
+        // ================= 3. 绘制 ZnO 完美曲线 =================
+        vctx.setLineDash([]); vctx.strokeStyle = "#16a085"; vctx.lineWidth = 3;
+        vctx.beginPath();
+        vctx.moveTo(OX, OY);
+        // ZnO 曲线几乎直上，到达近乎 U_ref 时才急剧拐弯
+        vctx.lineTo(OX + 1, OY - 220); // 极度夸张的陡峭度体现微安电流
+        for(let i=2; i<=420; i++) {
+            let u = getU_ZnO(i); 
+            vctx.lineTo(OX + i, OY - u);
+        }
+        vctx.stroke();
+        vctx.fillStyle = "#16a085"; vctx.font = "bold 13px Arial";
+        vctx.fillText("ZnO 曲线 (近乎理想：紧贴Y轴 + 极平坦限压)", OX + 20, OY - 300);
+
+        // ================= 4. 标注重载工频电压 =================
+        const uLineY = OY - U_n;
+        vctx.setLineDash([2,2]); vctx.strokeStyle = "#3498db";
+        vctx.beginPath(); vctx.moveTo(OX, uLineY); vctx.lineTo(OX+450, uLineY); vctx.stroke();
+        vctx.fillStyle = "#2980b9"; vctx.font = "12px Arial";
+        vctx.fillText("工频相电压水平 (U_n)", OX - 45, uLineY - 10);
+        vctx.setLineDash([]);
+
+        // ================= 5. 动态点逻辑 (无续流) =================
+        if (state === 'NORMAL') {
+            // 正常状态：电压为 U_n，因为 ZnO 本身非线性极佳，横向电流几乎为 0
+            vctx.fillStyle = "#27ae60";
+            vctx.beginPath(); vctx.arc(OX + 1, uLineY, 7, 0, Math.PI*2); vctx.fill();
+            
+            vctx.fillStyle = "#e74c3c"; vctx.font = "11px Arial";
+            vctx.fillText("← 直连电网时，漏电流仅为微安级(点在轴上)", OX + 15, uLineY + 5);
+
+        } else if (state === 'STRIKE') {
+            timer++;
+            // 核心物理区别：ZnO 泄放极快，没有工频续流拖尾！
+            let currentI = MAX_I * Math.exp(-timer * 0.15); 
+            let currentU = getU_ZnO(currentI);
+            
+            // 极速恢复
+            if (timer > 45 || currentI < 3) {
+                state = 'NORMAL'; timer = 0;
+                updateUI("状态：自动恢复监视", "能量泄放完毕！由于 ZnO 出色的非线性，当电压降回工频水平时，阻值<span class='highlight'>瞬间恢复为无穷大</span>，根本不会产生工频续流！", "var(--main-blue)");
+            }
+
+            // 画动态红点
+            vctx.fillStyle = "#c0392b";
+            vctx.beginPath(); vctx.arc(OX + currentI, OY - currentU, 9, 0, Math.PI*2); vctx.fill();
+            vctx.strokeStyle = "rgba(192, 57, 43, 0.5)"; vctx.lineWidth = 1; vctx.setLineDash([2,2]);
+            vctx.beginPath(); vctx.moveTo(OX + currentI, OY); vctx.lineTo(OX + currentI, OY - currentU); vctx.lineTo(OX, OY - currentU); vctx.stroke();
+            vctx.setLineDash([]);
+        }
+    }
+
+    function drawWave() {
+        wctx.clearRect(0,0,500,150);
+        const cy = 75;
+        wctx.strokeStyle = "#eee"; wctx.beginPath(); wctx.moveTo(0, cy); wctx.lineTo(500, cy); wctx.stroke();
+
+        let v = 0;
+        let acAmplitude = 35; 
+
+        if (state === 'NORMAL') {
+            v = Math.sin(frame * 0.15) * acAmplitude;
+        } else if (state === 'STRIKE') {
+            // 雷击尖峰叠加在工频波上
+            v = 65 * Math.exp(-timer * 0.25) + Math.sin(frame * 0.15) * acAmplitude;
+        }
+
+        waveData.push(v);
+        if (waveData.length > 500) waveData.shift();
+        
+        wctx.beginPath(); wctx.strokeStyle = (state==='NORMAL')?"#2980b9":"#c0392b";
+        wctx.lineWidth = 2.5;
+        for(let i=0; i<waveData.length; i++) wctx.lineTo(i, cy - waveData[i]);
+        wctx.stroke();
+    }
+
+    function loop() {
+        drawSystem(); drawVICurve(); drawWave();
+        requestAnimationFrame(loop);
+    }
+    loop();
+</script>
+
+</body>
+</html>

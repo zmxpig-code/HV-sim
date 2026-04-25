@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>电子崩与碰撞电离物理仿真</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f4f6f9;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+        }
+
+        /* 仿真区域容器：带有顶部和底部的粗边框来模拟实体电极板 */
+        #simulation-container {
+            position: relative;
+            width: 800px;
+            height: 800px;
+            background-color: #ffffff;
+            border-left: 2px solid #2c3e50;
+            border-right: 2px solid #2c3e50;
+            border-top: 8px solid #c0392b;    /* 顶部阳极板 (红) */
+            border-bottom: 8px solid #2980b9; /* 底部阴极板 (蓝) */
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+        }
+
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+        }
+
+        #path-canvas { z-index: 1; }
+        #main-canvas { z-index: 2; }
+
+        /* 电极标识 */
+        .electrode-label {
+            position: absolute;
+            left: 50%;
+            transform: translateX(-50%);
+            font-weight: bold;
+            font-size: 18px;
+            z-index: 3;
+            pointer-events: none;
+            text-shadow: 0 0 5px white, 0 0 8px white;
+        }
+        #anode-label { top: 15px; color: #c0392b; }
+        #cathode-label { bottom: 15px; color: #2980b9; }
+
+        /* 控制面板 */
+        #control-panel {
+            width: 350px;
+            background: #ffffff;
+            padding: 25px;
+            border-radius: 8px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        h2 { margin-top: 0; color: #2c3e50; font-size: 22px; border-bottom: 2px solid #ecf0f1; padding-bottom: 10px; }
+        
+        .control-group { display: flex; flex-direction: column; gap: 5px; }
+        label { font-weight: bold; color: #34495e; font-size: 14px; }
+        input[type=range] { width: 100%; cursor: pointer; }
+        .value-display { font-size: 12px; color: #7f8c8d; text-align: right; }
+
+        .btn-group { display: flex; gap: 10px; margin-top: 10px; }
+        button {
+            flex: 1;
+            padding: 10px;
+            border: none;
+            border-radius: 4px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.2s;
+            color: white;
+        }
+        #btn-start { background-color: #27ae60; }
+        #btn-start:hover { background-color: #2ecc71; }
+        #btn-pause { background-color: #f39c12; }
+        #btn-pause:hover { background-color: #f1c40f; }
+        #btn-reset { background-color: #c0392b; }
+        #btn-reset:hover { background-color: #e74C3C; }
+        #btn-emit { background-color: #8e44ad; }
+        #btn-emit:hover { background-color: #9b59b6; }
+        #btn-paths { background-color: #34495e; margin-top: 10px; }
+        #btn-paths.active { background-color: #3498db; }
+
+        /* 统计面板 */
+        .stats {
+            background: #f8f9fa;
+            border: 1px solid #dee2e6;
+            padding: 15px;
+            border-radius: 6px;
+            margin-top: 10px;
+        }
+        .stat-item {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 8px;
+            font-size: 14px;
+            font-weight: bold;
+        }
+        .color-box {
+            display: inline-block;
+            width: 12px; height: 12px;
+            border-radius: 50%;
+            margin-right: 8px;
+            vertical-align: middle;
+        }
+        .color-gas { background-color: #bdc3c7; }
+        .color-elec { background-color: #3498db; }
+        .color-ion { background-color: #e74c3c; }
+
+        .note { font-size: 12px; color: #7f8c8d; line-height: 1.5; margin-top: 10px; }
+    </style>
+    <link rel="stylesheet" href="./sim-overlay.css">
+</head>
+<body>
+
+    <div id="simulation-container">
+        <div id="anode-label" class="electrode-label">阳极 Anode (+)</div>
+        <canvas id="path-canvas" width="800" height="800"></canvas>
+        <canvas id="main-canvas" width="800" height="800"></canvas>
+        <div id="cathode-label" class="electrode-label">阴极 Cathode (-)</div>
+    </div>
+
+    <div id="control-panel">
+        <h2>参数控制与统计</h2>
+        
+        <div class="control-group">
+            <label>外施电压 (决定漂移速度与电离阈值)</label>
+            <input type="range" id="slider-voltage" min="0" max="100" value="75">
+            <div class="value-display">当前值: <span id="val-voltage">75</span> (大于50时可引发电离)</div>
+        </div>
+
+        <div class="control-group">
+            <label>热运动随机扰动程度</label>
+            <input type="range" id="slider-perturbation" min="0" max="100" value="30">
+            <div class="value-display">当前值: <span id="val-perturbation">30</span></div>
+        </div>
+
+        <div class="btn-group">
+            <button id="btn-start">开始/继续</button>
+            <button id="btn-pause">暂停</button>
+            <button id="btn-reset">重置场景</button>
+        </div>
+        
+        <button id="btn-emit">手动发射1个初始电子</button>
+        <button id="btn-paths">开启轨迹显示 (性能消耗较高)</button>
+
+        <div class="stats">
+            <div class="stat-item">
+                <span><span class="color-box color-gas"></span>气体分子数 (恒定)</span>
+                <span id="stat-gas">500</span>
+            </div>
+            <div class="stat-item">
+                <span><span class="color-box color-elec"></span>电子数 (蓝)</span>
+                <span id="stat-elec">0</span>
+            </div>
+            <div class="stat-item">
+                <span><span class="color-box color-ion"></span>正离子数 (红)</span>
+                <span id="stat-ion">0</span>
+            </div>
+        </div>
+
+        <div class="note">
+            <b>物理过程说明：</b><br>
+            • 电子(蓝)受电场力向上(阳极)运动。<br>
+            • 电子与气体分子(灰)发生弹性碰撞。<br>
+            • 当电压足够高时(>50)，碰撞概率引发电离，1气体分子变成1正离子(红)+1新电子。<br>
+            • 发生电离时，立刻在随机空白区域补充1个新气体分子，守恒总数500。<br>
+            • 正离子质量大，缓慢向下(阴极)运动直至消失。
+        </div>
+    </div>
+
+<script src="./sim-overlays.js"></script>
+<script>
+    const mainCanvas = document.getElementById('main-canvas');
+    const mainCtx = mainCanvas.getContext('2d');
+    const pathCanvas = document.getElementById('path-canvas');
+    const pathCtx = pathCanvas.getContext('2d');
+
+    const sliderVoltage = document.getElementById('slider-voltage');
+    const valVoltage = document.getElementById('val-voltage');
+    const sliderPerturbation = document.getElementById('slider-perturbation');
+    const valPerturbation = document.getElementById('val-perturbation');
+    const statGas = document.getElementById('stat-gas');
+    const statElec = document.getElementById('stat-elec');
+    const statIon = document.getElementById('stat-ion');
+    const btnPaths = document.getElementById('btn-paths');
+
+    const GAS_RADIUS = 9;
+    const ION_RADIUS = 9;
+    const ELEC_RADIUS = 2.5;
+    const TOTAL_GAS = 500;
+    const MAX_ELECTRONS = 4000; 
+
+    let isRunning = false;
+    let showPaths = false;
+    let animationFrameId;
+
+    let gasMolecules = [];
+    let electrons = [];
+    let ions = [];
+
+    const CELL_SIZE = 20;
+    const GRID_SIZE = 800 / CELL_SIZE; 
+    let spatialGrid = [];
+
+    function initGrid() {
+        spatialGrid = new Array(GRID_SIZE);
+        for(let i=0; i<GRID_SIZE; i++) {
+            spatialGrid[i] = new Array(GRID_SIZE);
+            for(let j=0; j<GRID_SIZE; j++) {
+                spatialGrid[i][j] = [];
+            }
+        }
+    }
+
+    function addToGrid(molecule) {
+        let col = Math.floor(molecule.x / CELL_SIZE);
+        let row = Math.floor(molecule.y / CELL_SIZE);
+        if(col>=0 && col<GRID_SIZE && row>=0 && row<GRID_SIZE) {
+            spatialGrid[row][col].push(molecule);
+        }
+    }
+
+    function removeFromGrid(molecule) {
+        let col = Math.floor(molecule.x / CELL_SIZE);
+        let row = Math.floor(molecule.y / CELL_SIZE);
+        if(col>=0 && col<GRID_SIZE && row>=0 && row<GRID_SIZE) {
+            let cell = spatialGrid[row][col];
+            let index = cell.indexOf(molecule);
+            if(index !== -1) cell.splice(index, 1);
+        }
+    }
+
+    function spawnGasMolecule(isInitial = false) {
+        let placed = false;
+        let attempts = 0;
+        let newX, newY;
+
+        while (!placed && attempts < 150) {
+            newX = GAS_RADIUS + Math.random() * (800 - 2 * GAS_RADIUS);
+            newY = GAS_RADIUS + Math.random() * (800 - 2 * GAS_RADIUS);
+            
+            let overlap = false;
+            let col = Math.floor(newX / CELL_SIZE);
+            let row = Math.floor(newY / CELL_SIZE);
+            
+            checkLoop: for(let r = Math.max(0, row-1); r <= Math.min(GRID_SIZE-1, row+1); r++) {
+                for(let c = Math.max(0, col-1); c <= Math.min(GRID_SIZE-1, col+1); c++) {
+                    for(let g of spatialGrid[r][c]) {
+                        let dx = g.x - newX;
+                        let dy = g.y - newY;
+                        if((dx*dx + dy*dy) < 324) { 
+                            overlap = true;
+                            break checkLoop;
+                        }
+                    }
+                }
+            }
+
+            if (!overlap) {
+                let molecule = { x: newX, y: newY };
+                gasMolecules.push(molecule);
+                addToGrid(molecule);
+                placed = true;
+            }
+            attempts++;
+        }
+
+        if(!placed) {
+            let molecule = { x: newX, y: newY };
+            gasMolecules.push(molecule);
+            addToGrid(molecule);
+        }
+    }
+
+    // 独立出来的绘制当前静态状态函数
+    function renderStaticScene() {
+        mainCtx.clearRect(0, 0, 800, 800);
+        
+        // 绘制气体分子
+        mainCtx.fillStyle = '#bdc3c7';
+        mainCtx.beginPath();
+        for(let i = 0; i < gasMolecules.length; i++) {
+            mainCtx.moveTo(gasMolecules[i].x, gasMolecules[i].y);
+            mainCtx.arc(gasMolecules[i].x, gasMolecules[i].y, GAS_RADIUS, 0, Math.PI * 2);
+        }
+        mainCtx.fill();
+
+        // 绘制正离子
+        mainCtx.fillStyle = '#e74c3c';
+        mainCtx.beginPath();
+        for(let i = 0; i < ions.length; i++) {
+            mainCtx.moveTo(ions[i].x, ions[i].y);
+            mainCtx.arc(ions[i].x, ions[i].y, ION_RADIUS, 0, Math.PI * 2);
+        }
+        mainCtx.fill();
+
+        // 绘制电子
+        mainCtx.fillStyle = '#3498db';
+        mainCtx.beginPath();
+        for(let i = 0; i < electrons.length; i++) {
+            mainCtx.moveTo(electrons[i].x, electrons[i].y);
+            mainCtx.arc(electrons[i].x, electrons[i].y, ELEC_RADIUS, 0, Math.PI * 2);
+        }
+        mainCtx.fill();
+    }
+
+    function initSimulation() {
+        gasMolecules = [];
+        electrons = [];
+        ions = [];
+        initGrid();
+        
+        mainCtx.clearRect(0, 0, 800, 800);
+        pathCtx.clearRect(0, 0, 800, 800);
+
+        for(let i = 0; i < TOTAL_GAS; i++) {
+            spawnGasMolecule(true);
+        }
+
+        emitElectron();
+        updateStats();
+
+        // 【修改点】初始化完毕后，立即绘制一次静态画面，让气体分子马上可见
+        renderStaticScene();
+    }
+
+    function emitElectron() {
+        electrons.push({
+            x: 400 + (Math.random()*20 - 10), 
+            y: 790, 
+            vx: (Math.random() - 0.5) * 2,
+            vy: -2 
+        });
+
+        // 如果在暂停状态下手动发射，需要立刻刷新画面才能看到新加的电子
+        if(!isRunning) {
+            updateStats();
+            renderStaticScene();
+        }
+    }
+
+    sliderVoltage.addEventListener('input', (e) => valVoltage.innerText = e.target.value);
+    sliderPerturbation.addEventListener('input', (e) => valPerturbation.innerText = e.target.value);
+
+    document.getElementById('btn-start').addEventListener('click', () => {
+        if(!isRunning) {
+            isRunning = true;
+            loop();
+        }
+    });
+
+    document.getElementById('btn-pause').addEventListener('click', () => {
+        isRunning = false;
+        cancelAnimationFrame(animationFrameId);
+    });
+
+    document.getElementById('btn-reset').addEventListener('click', () => {
+        isRunning = false;
+        cancelAnimationFrame(animationFrameId);
+        initSimulation();
+    });
+
+    document.getElementById('btn-emit').addEventListener('click', () => {
+        emitElectron();
+    });
+
+    btnPaths.addEventListener('click', () => {
+        showPaths = !showPaths;
+        btnPaths.classList.toggle('active');
+        if(!showPaths) pathCtx.clearRect(0, 0, 800, 800);
+    });
+
+    function updateStats() {
+        statGas.innerText = gasMolecules.length;
+        statElec.innerText = electrons.length;
+        statIon.innerText = ions.length;
+    }
+
+    function loop() {
+        if(!isRunning) return;
+
+        const voltage = parseFloat(sliderVoltage.value);
+        const perturbation = parseFloat(sliderPerturbation.value) * 0.05; 
+        const IONIZATION_THRESHOLD = 50;
+
+        mainCtx.clearRect(0, 0, 800, 800);
+
+        // 1. 绘制气体分子
+        mainCtx.fillStyle = '#bdc3c7';
+        mainCtx.beginPath();
+        for(let i = 0; i < gasMolecules.length; i++) {
+            mainCtx.moveTo(gasMolecules[i].x, gasMolecules[i].y);
+            mainCtx.arc(gasMolecules[i].x, gasMolecules[i].y, GAS_RADIUS, 0, Math.PI * 2);
+        }
+        mainCtx.fill();
+
+        // 2. 更新并绘制正离子
+        mainCtx.fillStyle = '#e74c3c';
+        mainCtx.beginPath();
+        for(let i = ions.length - 1; i >= 0; i--) {
+            let ion = ions[i];
+            
+            let ionSpeed = (voltage * 0.02) / 10; 
+            ion.y += Math.max(0.1, ionSpeed);
+
+            if(ion.y > 800) {
+                ions.splice(i, 1);
+            } else {
+                mainCtx.moveTo(ion.x, ion.y);
+                mainCtx.arc(ion.x, ion.y, ION_RADIUS, 0, Math.PI * 2);
+            }
+        }
+        mainCtx.fill();
+
+        // 3. 更新并绘制电子
+        mainCtx.fillStyle = '#3498db';
+        if(showPaths) {
+            pathCtx.strokeStyle = 'rgba(52, 152, 219, 0.6)'; 
+            pathCtx.lineWidth = 1.5; 
+        }
+
+        mainCtx.beginPath();
+        for(let i = electrons.length - 1; i >= 0; i--) {
+            let e = electrons[i];
+            let oldX = e.x;
+            let oldY = e.y;
+
+            let driftAccel = voltage * 0.01;
+            e.vy -= driftAccel; 
+            
+            e.vy *= 0.85; 
+            e.vx *= 0.85;
+
+            e.vx += (Math.random() - 0.5) * perturbation;
+            e.vy += (Math.random() - 0.5) * perturbation;
+
+            e.x += e.vx;
+            e.y += e.vy;
+
+            if(e.x < 0) { e.x = 0; e.vx *= -1; }
+            if(e.x > 800) { e.x = 800; e.vx *= -1; }
+            if(e.y <= 0) {
+                electrons.splice(i, 1);
+                continue;
+            }
+
+            let col = Math.floor(e.x / CELL_SIZE);
+            let row = Math.floor(e.y / CELL_SIZE);
+            let collidedGas = null;
+
+            if(col >=0 && col < GRID_SIZE && row >=0 && row < GRID_SIZE) {
+                searchCollision: for(let r = Math.max(0, row-1); r <= Math.min(GRID_SIZE-1, row+1); r++) {
+                    for(let c = Math.max(0, col-1); c <= Math.min(GRID_SIZE-1, col+1); c++) {
+                        for(let g of spatialGrid[r][c]) {
+                            let dx = e.x - g.x;
+                            let dy = e.y - g.y;
+                            let distSq = dx*dx + dy*dy;
+                            if(distSq <= 132.25) {
+                                collidedGas = g;
+                                break searchCollision;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if(collidedGas) {
+                let dx = e.x - collidedGas.x;
+                let dy = e.y - collidedGas.y;
+                let dist = Math.sqrt(dx*dx + dy*dy);
+                
+                let nx = dx / dist;
+                let ny = dy / dist;
+
+                e.x = collidedGas.x + nx * 11.6; 
+                e.y = collidedGas.y + ny * 11.6;
+
+                let dotProduct = e.vx * nx + e.vy * ny;
+                e.vx = e.vx - 2 * dotProduct * nx;
+                e.vy = e.vy - 2 * dotProduct * ny;
+
+                e.vx += (Math.random() - 0.5) * Math.max(2, perturbation);
+                e.vy += (Math.random() - 0.5) * Math.max(2, perturbation);
+
+                if (voltage > IONIZATION_THRESHOLD) {
+                    let ionizationProb = (voltage - IONIZATION_THRESHOLD) * 0.012; 
+                    
+                    if (Math.random() < ionizationProb) {
+                        if (electrons.length < MAX_ELECTRONS) {
+                            electrons.push({
+                                x: e.x, y: e.y,
+                                vx: -e.vx * 0.5 + (Math.random() - 0.5), 
+                                vy: -e.vy * 0.5 + (Math.random() - 0.5)
+                            });
+                        }
+
+                        ions.push({ x: collidedGas.x, y: collidedGas.y });
+                        
+                        let gIndex = gasMolecules.indexOf(collidedGas);
+                        if (gIndex !== -1) gasMolecules.splice(gIndex, 1);
+                        removeFromGrid(collidedGas);
+
+                        spawnGasMolecule();
+                    }
+                }
+            }
+
+            if(showPaths && (Math.abs(e.x - oldX)>0.1 || Math.abs(e.y - oldY)>0.1)) {
+                pathCtx.beginPath();
+                pathCtx.moveTo(oldX, oldY);
+                pathCtx.lineTo(e.x, e.y);
+                pathCtx.stroke();
+            }
+
+            mainCtx.moveTo(e.x, e.y);
+            mainCtx.arc(e.x, e.y, ELEC_RADIUS, 0, Math.PI * 2);
+        }
+        mainCtx.fill();
+
+        updateStats();
+        
+        animationFrameId = requestAnimationFrame(loop);
+    }
+
+    initSimulation();
+</script>
+</body>
+</html>

@@ -1,0 +1,56 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>知识点得分分析</title>
+  <link rel="stylesheet" href="./styles.css?v=20260421-review-management-2">
+</head>
+<body class="analytics-page">
+  <div class="analytics-page__shell">
+    <section class="analytics-card">
+      <div class="analytics-card__head">
+        <div>
+          <p class="panel-card__eyebrow">知识点得分分析</p>
+          <h1 id="analyticsTitle" class="panel-card__title">知识点得分分析</h1>
+          <p id="analyticsMeta" class="muted-note">正在加载统计结果...</p>
+        </div>
+        <div id="analyticsTopFilter"></div>
+      </div>
+    </section>
+
+    <section class="analytics-card">
+      <h2>掌握率统计</h2>
+      <div id="analyticsKpiGrid" class="analytics-kpi-grid"></div>
+    </section>
+
+    <section class="analytics-grid">
+      <article class="analytics-card">
+        <h2>线上测验成绩分布</h2>
+        <div id="quizDistribution" class="distribution-grid"></div>
+      </article>
+      <article class="analytics-card">
+        <h2>虚拟仿真成绩分布</h2>
+        <div id="simDistribution" class="distribution-grid"></div>
+      </article>
+    </section>
+
+    <section class="analytics-grid analytics-grid--bottom">
+      <article class="analytics-card">
+        <h2>课程作业成绩分布</h2>
+        <div id="assignmentDistribution" class="distribution-grid"></div>
+      </article>
+      <article class="analytics-card">
+        <h2>课程报告成绩分布</h2>
+        <div id="reportDistribution" class="distribution-grid"></div>
+      </article>
+    </section>
+
+    <section class="analytics-card">
+      <h2>学生详细成绩</h2>
+      <div id="analyticsStudentTable"></div>
+    </section>
+  </div>
+  <script src="./node-analytics.js?v=20260421-review-management-2"></script>
+</body>
+</html>

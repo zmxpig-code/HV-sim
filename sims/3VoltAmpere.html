@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>气体间隙伏安特性实验</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: "Microsoft YaHei", sans-serif;
+        }
+        body {
+            background-color: #f5f7fa;
+            color: #333;
+            line-height: 1.6;
+            padding: 20px;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background-color: #fff;
+            border-radius: 10px;
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.1);
+            padding: 25px;
+        }
+        header {
+            text-align: center;
+            margin-bottom: 30px;
+            padding-bottom: 15px;
+            border-bottom: 1px solid #eaeaea;
+        }
+        h1 {
+            color: #2c3e50;
+            margin-bottom: 10px;
+        }
+        .experiment-description {
+            color: #7f8c8d;
+            max-width: 800px;
+            margin: 0 auto 20px;
+            text-align: left;
+        }
+        .content {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 30px;
+            margin-bottom: 30px;
+        }
+        .left-panel, .right-panel {
+            flex: 1;
+            min-width: 300px;
+        }
+        .panel-title {
+            background-color: #3498db;
+            color: white;
+            padding: 12px 15px;
+            border-radius: 5px 5px 0 0;
+            margin-bottom: 0;
+        }
+        .panel-content {
+            border: 1px solid #eaeaea;
+            border-top: none;
+            padding: 20px;
+            border-radius: 0 0 5px 5px;
+            background-color: #fff;
+        }
+        .circuit-diagram {
+            width: 100%;
+            height: 300px;
+            background-color: #f8f9fa;
+            border: 1px solid #ccc;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 20px;
+            border-radius: 5px;
+            overflow: hidden;
+        }
+        .circuit-diagram img {
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+        }
+        .control-panel {
+            background-color: #f8f9fa;
+            padding: 20px;
+            border-radius: 5px;
+            margin-top: 20px;
+        }
+        .voltage-control {
+            margin-bottom: 20px;
+        }
+        .voltage-display {
+            font-size: 24px;
+            font-weight: bold;
+            color: #e74c3c;
+            text-align: center;
+            margin: 15px 0;
+        }
+        .slider-container {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+        .slider-container input {
+            flex: 1;
+        }
+        .mode-control {
+            display: flex;
+            gap: 15px;
+            margin-bottom: 20px;
+        }
+        button {
+            padding: 10px 20px;
+            background-color: #3498db;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: background-color 0.3s;
+            flex: 1;
+        }
+        button:hover {
+            background-color: #2980b9;
+        }
+        button.active {
+            background-color: #2c3e50;
+        }
+        .auto-control {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+        .auto-control input {
+            flex: 1;
+        }
+        .discharge-info {
+            margin-top: 20px;
+            padding: 15px;
+            border-radius: 5px;
+            background-color: #fff8e1;
+            border-left: 4px solid #ffc107;
+        }
+        .discharge-info h3 {
+            color: #e74c3c;
+            margin-bottom: 10px;
+        }
+        .legend {
+            display: flex;
+            gap: 20px;
+            margin-top: 15px;
+            justify-content: center;
+        }
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        .legend-color {
+            width: 15px;
+            height: 15px;
+            border-radius: 3px;
+        }
+        .non-self-sustained {
+            background-color: #3498db;
+        }
+        .self-sustained {
+            background-color: #e74c3c;
+        }
+        footer {
+            text-align: center;
+            margin-top: 30px;
+            color: #7f8c8d;
+            font-size: 14px;
+            padding-top: 15px;
+            border-top: 1px solid #eaeaea;
+        }
+        @media (max-width: 768px) {
+            .content {
+                flex-direction: column;
+            }
+        }
+    </style>
+    <link rel="stylesheet" href="./sim-overlay.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>气体间隙伏安特性实验</h1>
+            <div class="experiment-description">
+                <p>本实验用于测量平行平板电极间气体间隙的伏安特性。通过调节直流高压源的输出电压，测量不同电压下的电流值，绘制伏安特性曲线。60kV为放电起始电压，低于此值为非自持放电区，高于此值为自持放电区。</p>
+            </div>
+        </header>
+        
+        <div class="content">
+            <div class="left-panel">
+                <h2 class="panel-title">实验布置</h2>
+                <div class="panel-content">
+                    <div class="circuit-diagram">
+                        <!-- 请将您的图片放在同一文件夹下，并命名为experiment-setup.jpg -->
+                        <img src="experiment-setup.jpg" alt="实验接线图">
+                    </div>
+                    
+                    <div class="control-panel">
+                        <h3>电压控制</h3>
+                        <div class="voltage-control">
+                            <div class="voltage-display" id="voltageDisplay">0.20 kV</div>
+                            <div class="slider-container">
+                                <span>0 kV</span>
+                                <input type="range" id="voltageSlider" min="0" max="70" step="0.1" value="0.2">
+                                <span>70 kV</span>
+                            </div>
+                        </div>
+                        
+                        <div class="mode-control">
+                            <button id="manualMode" class="active">手动调节</button>
+                            <button id="autoMode">自动扫描</button>
+                        </div>
+                        
+                        <div class="auto-control" id="autoControl" style="display: none;">
+                            <button id="startAuto">开始扫描</button>
+                            <input type="number" id="scanSpeed" min="1" max="10" value="3">
+                            <span>扫描速度</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="right-panel">
+                <h2 class="panel-title">伏安特性曲线</h2>
+                <div class="panel-content">
+                    <canvas id="voltageCurrentChart"></canvas>
+                    <div class="legend">
+                        <div class="legend-item">
+                            <div class="legend-color non-self-sustained"></div>
+                            <span>非自持放电区</span>
+                        </div>
+                        <div class="legend-item">
+                            <div class="legend-color self-sustained"></div>
+                            <span>自持放电区</span>
+                        </div>
+                    </div>
+                    
+                    <div class="discharge-info">
+                        <h3>放电状态</h3>
+                        <p id="dischargeStatus">当前状态：非自持放电</p>
+                        <p id="currentInfo">当前电压：0.20 kV，电流：3.91×10⁻⁶ A</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <footer>
+            <p>《高电压技术》课程实验模拟 | 气体间隙伏安特性测量</p>
+        </footer>
+    </div>
+
+<script src="./sim-overlays.js"></script>
+<script>
+        // 实验数据
+        const experimentalData = [
+            { voltage: 2.03398482364606e-1, current: 3.90697857051704e-6 },
+            { voltage: 4.10723576357871e-1, current: 1.17503852987661e-5 },
+            { voltage: 8.17520541087082e-1, current: 1.95643424398001e-5 },
+            { voltage: 1.41986276492358, current: 2.34124218358873e-5 },
+            { voltage: 1.62718785891684, current: 3.12558285641363e-5 },
+            { voltage: 2.43292856511795, current: 3.90108865307405e-5 },
+            { voltage: 3.03527078895444, current: 4.28589659268276e-5 },
+            { voltage: 3.44599436531231, current: 5.46093512255937e-5 },
+            { voltage: 4.04833658914881, current: 5.84574306216808e-5 },
+            { voltage: 4.45513355387802, current: 6.62713877627149e-5 },
+            { voltage: 5.05747577771452, current: 7.01194671588020e-5 },
+            { voltage: 5.66374461317967, current: 7.79039747126211e-5 },
+            { voltage: 6.46948531938077, current: 8.56590326792253e-5 },
+            { voltage: 7.07182754321727, current: 8.95071120753124e-5 },
+            { voltage: 7.68202299031109, current: 1.01228047786864e-4 },
+            { voltage: 8.47991047325487, current: 1.01110249438004e-4 },
+            { voltage: 9.08225269709136, current: 1.04958328834091e-4 },
+            { voltage: 9.68852153255652, current: 1.12742836387910e-4 },
+            { voltage: 10.4864090155003, current: 1.12625038039050e-4 },
+            { voltage: 11.2882231100727, current: 1.16443667847922e-4 },
+            { voltage: 12.0900372046452, current: 1.20262297656795e-4 },
+            { voltage: 13.4902669114255, current: 1.23992578704022e-4 },
+            { voltage: 14.6910247474698, current: 1.27752309338464e-4 },
+            { voltage: 16.0912544542501, current: 1.31482590385691e-4 },
+            { voltage: 17.4914841610303, current: 1.35212871432919e-4 },
+            { voltage: 18.8877872561820, current: 1.35006724322414e-4 },
+            { voltage: 20.2840903513336, current: 1.34800577211909e-4 },
+            { voltage: 21.4809215757493, current: 1.34623879688620e-4 },
+            { voltage: 23.2761684123728, current: 1.34358833403685e-4 },
+            { voltage: 24.2735277660525, current: 1.34211585467610e-4 },
+            { voltage: 25.6698308612041, current: 1.34005438357106e-4 },
+            { voltage: 27.0700605679844, current: 1.37735719404333e-4 },
+            { voltage: 28.4624370515073, current: 1.33593144136096e-4 },
+            { voltage: 30.4571557588668, current: 1.33298648263947e-4 },
+            { voltage: 32.0529307247543, current: 1.33063051566227e-4 },
+            { voltage: 33.2536885607987, current: 1.36822782200669e-4 },
+            { voltage: 34.6499916559503, current: 1.36616635090165e-4 },
+            { voltage: 36.4491651042025, current: 1.40288016962962e-4 },
+            { voltage: 37.6459963286181, current: 1.40111319439673e-4 },
+            { voltage: 38.6472822939265, current: 1.43900499661330e-4 },
+            { voltage: 39.2496245177630, current: 1.47748579057417e-4 },
+            { voltage: 40.8532527069079, current: 1.55385838675161e-4 },
+            { voltage: 41.6511401898517, current: 1.55268040326301e-4 },
+            { voltage: 42.6563527667887, current: 1.62993648705691e-4 },
+            { voltage: 43.4542402497325, current: 1.62875850356831e-4 },
+            { voltage: 44.8583965681414, current: 1.70542559561790e-4 },
+            { voltage: 45.6641372743425, current: 1.78297617528394e-4 },
+            { voltage: 46.4659513689150, current: 1.82116247337267e-4 },
+            { voltage: 47.4711639458520, current: 1.89841855716656e-4 },
+            { voltage: 48.0735061696885, current: 1.93689935112743e-4 },
+            { voltage: 48.4803031344177, current: 2.01503892253777e-4 },
+            { voltage: 49.4855157113548, current: 2.09229500633166e-4 },
+            { voltage: 50.0917845468199, current: 2.17014008186985e-4 },
+            { voltage: 50.8975252530210, current: 2.24769066153589e-4 },
+            { voltage: 51.3043222177502, current: 2.32583023294623e-4 },
+            { voltage: 52.1100629239513, current: 2.40338081261228e-4 },
+            { voltage: 52.7241849826738, current: 2.55995445130511e-4 },
+            { voltage: 53.3343804297676, current: 2.67716380842062e-4 },
+            { voltage: 54.1401211359687, current: 2.75471438808666e-4 },
+            { voltage: 54.7503165830626, current: 2.87192374520217e-4 },
+            { voltage: 55.3644386417850, current: 3.02849738389500e-4 },
+            { voltage: 56.1701793479861, current: 3.10604796356104e-4 },
+            { voltage: 56.7882280183373, current: 3.30198588383119e-4 },
+            { voltage: 57.8012938185316, current: 3.45797053077973e-4 },
+            { voltage: 58.0203987474109, current: 3.65449744279418e-4 },
+            { voltage: 58.8339926768693, current: 3.81077658561486e-4 },
+            { voltage: 59.2486428648558, current: 3.96764472017984e-4 },
+            { voltage: 59.8588383119497, current: 4.08485407729535e-4 },
+            { voltage: 60.2774151115648, current: 4.28108649343765e-4 },
+            { voltage: 60.6881386879227, current: 4.39859034642531e-4 },
+            { voltage: 61.3061873582739, current: 4.59452826669546e-4 },
+            { voltage: 61.7286907695177, current: 4.83012496441508e-4 },
+            { voltage: 62.1394143458756, current: 4.94762881740274e-4 },
+            { voltage: 62.3467394398688, current: 5.02606288468523e-4 },
+            { voltage: 62.9608614985913, current: 5.18263652337806e-4 },
+            { voltage: 62.9726413334773, current: 5.30072936811002e-4 },
+            { voltage: 63.3951447447212, current: 5.53632606582964e-4 },
+            { voltage: 63.6063964503431, current: 5.65412441468945e-4 },
+            { voltage: 63.8215747675937, current: 5.81128704512658e-4 },
+            { voltage: 64.0367530848443, current: 5.96844967556371e-4 },
+            { voltage: 64.4631831077168, current: 6.24341065486065e-4 },
+            { voltage: 64.6862146482247, current: 6.47930184845242e-4 },
+            { voltage: 64.9053195771039, current: 6.67582876046687e-4 },
+            { voltage: 64.9249526352472, current: 6.87265016835347e-4 },
+            { voltage: 65.1401309524978, current: 7.02981279879060e-4 },
+            { voltage: 65.3592358813771, current: 7.22633971080505e-4 },
+            { voltage: 65.3710157162630, current: 7.34443255553701e-4 },
+            { voltage: 65.5861940335136, current: 7.50159518597414e-4 },
+            { voltage: 65.4102818325496, current: 7.73807537131021e-4 },
+            { voltage: 65.6411665963149, current: 8.05269512805662e-4 }
+        ];
+
+        // 放电起始电压
+        const dischargeStartVoltage = 60;
+
+        // 获取DOM元素
+        const voltageSlider = document.getElementById('voltageSlider');
+        const voltageDisplay = document.getElementById('voltageDisplay');
+        const dischargeStatus = document.getElementById('dischargeStatus');
+        const currentInfo = document.getElementById('currentInfo');
+        const manualModeBtn = document.getElementById('manualMode');
+        const autoModeBtn = document.getElementById('autoMode');
+        const autoControl = document.getElementById('autoControl');
+        const startAutoBtn = document.getElementById('startAuto');
+        const scanSpeedInput = document.getElementById('scanSpeed');
+
+        // 初始化变量
+        let currentVoltage = parseFloat(voltageSlider.value);
+        let isAutoMode = false;
+        let autoScanInterval = null;
+        let chart = null;
+        let currentDataIndex = 0; // 当前数据点索引
+
+        // 初始化图表
+        function initChart() {
+            const ctx = document.getElementById('voltageCurrentChart').getContext('2d');
+            
+            // 准备数据
+            const voltages = experimentalData.map(point => point.voltage);
+            const currents = experimentalData.map(point => point.current);
+            
+            // 找到放电起始点索引
+            const dischargeIndex = experimentalData.findIndex(point => point.voltage >= dischargeStartVoltage);
+            
+            // 创建数据集
+            const nonSelfSustainedData = experimentalData.slice(0, dischargeIndex);
+            const selfSustainedData = experimentalData.slice(dischargeIndex);
+            
+            chart = new Chart(ctx, {
+                type: 'scatter',
+                data: {
+                    datasets: [
+                        {
+                            label: '非自持放电区',
+                            data: nonSelfSustainedData.map(point => ({x: point.voltage, y: point.current})),
+                            backgroundColor: 'rgba(52, 152, 219, 0.7)',
+                            borderColor: 'rgba(52, 152, 219, 1)',
+                            pointRadius: 4,
+                            pointHoverRadius: 6
+                        },
+                        {
+                            label: '自持放电区',
+                            data: selfSustainedData.map(point => ({x: point.voltage, y: point.current})),
+                            backgroundColor: 'rgba(231, 76, 60, 0.7)',
+                            borderColor: 'rgba(231, 76, 60, 1)',
+                            pointRadius: 4,
+                            pointHoverRadius: 6
+                        },
+                        {
+                            label: '当前点',
+                            data: [],
+                            backgroundColor: 'rgba(46, 204, 113, 1)',
+                            borderColor: 'rgba(46, 204, 113, 1)',
+                            pointRadius: 8,
+                            pointHoverRadius: 10,
+                            showLine: false
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    scales: {
+                        x: {
+                            type: 'linear',
+                            position: 'bottom',
+                            title: {
+                                display: true,
+                                text: '电压 (kV)'
+                            },
+                            min: 0,
+                            max: 70
+                        },
+                        y: {
+                            type: 'linear',
+                            title: {
+                                display: true,
+                                text: '电流 (A)'
+                            },
+                            min: 0,
+                            max: 0.001
+                        }
+                    },
+                    plugins: {
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    let label = context.dataset.label || '';
+                                    if (label) {
+                                        label += ': ';
+                                    }
+                                    if (context.parsed.y !== null) {
+                                        label += `电压: ${context.parsed.x.toFixed(2)} kV, 电流: ${context.parsed.y.toExponential(2)} A`;
+                                    }
+                                    return label;
+                                }
+                            }
+                        },
+                        legend: {
+                            display: true,
+                            position: 'top',
+                        }
+                    }
+                }
+            });
+            
+            // 初始更新图表
+            updateChart();
+        }
+
+        // 根据电压值找到最接近的数据点索引
+        function findClosestDataIndex(voltage) {
+            let closestIndex = 0;
+            let minDiff = Math.abs(voltage - experimentalData[0].voltage);
+            
+            for (let i = 1; i < experimentalData.length; i++) {
+                const diff = Math.abs(voltage - experimentalData[i].voltage);
+                if (diff < minDiff) {
+                    minDiff = diff;
+                    closestIndex = i;
+                }
+            }
+            
+            return closestIndex;
+        }
+
+        // 更新图表中的当前点
+        function updateChart() {
+            // 找到最接近当前电压的数据点索引
+            currentDataIndex = findClosestDataIndex(currentVoltage);
+            const closestPoint = experimentalData[currentDataIndex];
+            
+            // 更新图表中的当前点
+            chart.data.datasets[2].data = [{
+                x: closestPoint.voltage,
+                y: closestPoint.current
+            }];
+            
+            chart.update();
+            
+            // 更新显示信息
+            voltageDisplay.textContent = `${currentVoltage.toFixed(2)} kV`;
+            
+            if (currentVoltage < dischargeStartVoltage) {
+                dischargeStatus.textContent = "当前状态：非自持放电";
+                dischargeStatus.style.color = "#3498db";
+            } else {
+                dischargeStatus.textContent = "当前状态：自持放电";
+                dischargeStatus.style.color = "#e74c3c";
+            }
+            
+            currentInfo.textContent = `当前电压：${currentVoltage.toFixed(2)} kV，电流：${closestPoint.current.toExponential(2)} A`;
+        }
+
+        // 手动模式
+        manualModeBtn.addEventListener('click', function() {
+            isAutoMode = false;
+            manualModeBtn.classList.add('active');
+            autoModeBtn.classList.remove('active');
+            autoControl.style.display = 'none';
+            
+            // 停止自动扫描
+            if (autoScanInterval) {
+                clearInterval(autoScanInterval);
+                autoScanInterval = null;
+            }
+        });
+
+        // 自动模式
+        autoModeBtn.addEventListener('click', function() {
+            isAutoMode = true;
+            autoModeBtn.classList.add('active');
+            manualModeBtn.classList.remove('active');
+            autoControl.style.display = 'flex';
+        });
+
+        // 开始自动扫描
+        startAutoBtn.addEventListener('click', function() {
+            if (autoScanInterval) {
+                clearInterval(autoScanInterval);
+            }
+            
+            const speed = parseInt(scanSpeedInput.value);
+            
+            autoScanInterval = setInterval(function() {
+                // 移动到下一个数据点
+                currentDataIndex = (currentDataIndex + 1) % experimentalData.length;
+                const nextPoint = experimentalData[currentDataIndex];
+                currentVoltage = nextPoint.voltage;
+                
+                voltageSlider.value = currentVoltage;
+                updateChart();
+            }, 1000 / speed);
+        });
+
+        // 手动调节电压
+        voltageSlider.addEventListener('input', function() {
+            if (!isAutoMode) {
+                currentVoltage = parseFloat(this.value);
+                updateChart();
+            }
+        });
+
+        // 初始化
+        window.onload = function() {
+            initChart();
+        };
+    </script>
+</body>
+</html>

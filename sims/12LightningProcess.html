@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>高保真输电线路雷击及暂态过电压仿真平台</title>
+    <style>
+        /* 彻底重置盒模型 */
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #eef2f5; width: 100vw; height: 100vh; overflow: hidden; position: relative; }
+        
+        /* 顶部导航栏，绝对定位锁死 */
+        #header { position: absolute; top: 0; left: 0; width: 100%; height: 75px; background: #fff; padding: 0 25px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); display: flex; justify-content: space-between; align-items: center; z-index: 10; }
+        #header h2 { color: #2c3e50; font-size: 20px; font-weight: 800; letter-spacing: 1px; }
+        
+        .controls { display: flex; gap: 20px; align-items: center; }
+        .checkbox-group { display: flex; flex-direction: column; gap: 6px; }
+        .controls label { font-size: 13.5px; color: #34495e; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+        button { padding: 9px 20px; border: none; border-radius: 4px; font-weight: bold; font-size: 14px; cursor: pointer; transition: all 0.2s; color: white; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        #btnStart { background-color: #e74c3c; } #btnStart:hover { background-color: #c0392b; transform: translateY(-1px); }
+        #btnReset { background-color: #7f8c8d; } #btnReset:hover { background-color: #636e72; transform: translateY(-1px); }
+        button:disabled { background-color: #bdc3c7; cursor: not-allowed; box-shadow: none; transform: none; }
+        
+        /* 工作区绝对定位，上下左右全部钉死 */
+        #workspace { position: absolute; top: 90px; bottom: 15px; left: 15px; right: 15px; display: flex; gap: 15px; }
+        
+        /* 左侧场景面板 */
+        #view-panel { flex: 1.5; height: 100%; position: relative; background: #fff; border-radius: 6px; border: 1px solid #ced4da; box-shadow: inset 0 0 10px rgba(0,0,0,0.03); overflow: hidden; }
+        
+        /* 右侧图表区 */
+        #chart-panel { flex: 1; height: 100%; display: flex; flex-direction: column; gap: 15px; min-width: 480px; }
+        .chart-box { flex: 1; position: relative; background: #fff; border-radius: 6px; border: 1px solid #ced4da; box-shadow: 0 2px 8px rgba(0,0,0,0.04); display: flex; flex-direction: column; overflow: hidden; }
+        .chart-title { height: 36px; line-height: 36px; text-align: center; background: #f8f9fa; border-bottom: 1px solid #ced4da; font-size: 13px; font-weight: bold; color: #34495e; flex-shrink: 0; }
+        
+        /* Canvas 隔离容器 */
+        .canvas-container { flex: 1; position: relative; width: 100%; height: 100%; }
+        canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; }
+        
+        #statusOverlay { position: absolute; top: 15px; left: 15px; background: rgba(255, 255, 255, 0.95); padding: 10px 16px; border-radius: 4px; font-size: 14px; font-weight: bold; color: #2980b9; border: 1px solid #a9cce3; box-shadow: 0 4px 10px rgba(0,0,0,0.1); transition: color 0.3s; }
+    </style>
+    <link rel="stylesheet" href="./sim-overlay.css">
+</head>
+<body>
+
+<div id="header">
+    <h2>输电线路雷电过电压及闪络物理仿真</h2>
+    <div class="controls">
+        <div class="checkbox-group">
+            <label><input type="checkbox" id="chkFlashover" checked> 1. 发生绝缘子冲击闪络 (产生与雷电流同步的高幅脉冲过电压)</label>
+            <label><input type="checkbox" id="chkStableArc" checked> 2. 闪络演变为工频稳定电弧 (雷击后线路永久性短路)</label>
+        </div>
+        <button id="btnStart">启动雷击仿真</button>
+        <button id="btnReset">系统重置</button>
+    </div>
+</div>
+
+<div id="workspace">
+    <div id="view-panel" id="viewContainer">
+        <canvas id="cvsScene"></canvas>
+        <div id="statusOverlay">状态: 系统待机 (线路纯正工频运行，无干扰)</div>
+    </div>
+    <div id="chart-panel">
+        <div class="chart-box">
+            <div class="chart-title">雷电流源波形 i(t) [kA] (严格遵循标准 2.6/40μs 双指数波)</div>
+            <div class="canvas-container" id="curContainer"><canvas id="cvsCurrent"></canvas></div>
+        </div>
+        <div class="chart-box">
+            <div class="chart-title">输电线路 A相暂态电压波形 u(t) [kV]</div>
+            <div class="canvas-container" id="volContainer"><canvas id="cvsVoltage"></canvas></div>
+        </div>
+    </div>
+</div>
+
+<script src="./sim-overlays.js"></script>
+<script>
+// --- 获取元素与上下文 ---
+const viewPanel = document.getElementById('view-panel');
+const cvsScene = document.getElementById('cvsScene');
+const ctxScene = cvsScene.getContext('2d');
+
+const curContainer = document.getElementById('curContainer');
+const cvsCurrent = document.getElementById('cvsCurrent');
+const ctxCurrent = cvsCurrent.getContext('2d');
+
+const volContainer = document.getElementById('volContainer');
+const cvsVoltage = document.getElementById('cvsVoltage');
+const ctxVoltage = cvsVoltage.getContext('2d');
+
+// --- 物理常数 ---
+const PEAK_CURRENT = 150; 
+const GRID_VOLTAGE_PEAK = 110 * Math.sqrt(2) / Math.sqrt(3); 
+const FLASHOVER_TIME = 2.6; 
+
+// --- 仿真状态与数据 ---
+let stage = 0; // 0:待机, 1:先导, 2:主放电, 3:余辉, 4:结束稳态
+let animFrame;
+let globalTime_ms = 0; 
+let strokeTime_us = 0; 
+let afterglowAlpha = 1.0; 
+let flashIntensity = 0; 
+
+let leaderPath = [];
+let upwardLeaderPath = [];
+let dataI = [], dataU = [];
+
+let drawFlashoverArc = false; 
+let drawStableArc = false;    
+let isFlashoverTriggered = false;
+
+// --- 几何坐标 ---
+let cx, groundY, crossarmY, neckY, topY, insBottomY;
+let targetPeak; 
+let cloudX, cloudY;
+
+const btnStart = document.getElementById('btnStart');
+const btnReset = document.getElementById('btnReset');
+const chkFlashover = document.getElementById('chkFlashover');
+const chkStableArc = document.getElementById('chkStableArc');
+const statusOverlay = document.getElementById('statusOverlay');
+
+chkFlashover.addEventListener('change', (e) => {
+    chkStableArc.disabled = !e.target.checked;
+    if(!e.target.checked) chkStableArc.checked = false;
+});
+
+// 使用 ResizeObserver 确保分辨率同步
+const resizeObserver = new ResizeObserver(entries => {
+    let resized = false;
+    for (let entry of entries) {
+        const canvas = entry.target.querySelector('canvas');
+        if (canvas && (canvas.width !== entry.target.clientWidth || canvas.height !== entry.target.clientHeight)) {
+            canvas.width = entry.target.clientWidth;
+            canvas.height = entry.target.clientHeight;
+            resized = true;
+        }
+    }
+    if (resized) {
+        updateGeometry();
+        drawScene();
+        drawCharts();
+    }
+});
+
+resizeObserver.observe(viewPanel);
+resizeObserver.observe(curContainer);
+resizeObserver.observe(volContainer);
+
+function updateGeometry() {
+    cx = cvsScene.width * 0.72;
+    cloudX = cvsScene.width * 0.35;
+    cloudY = 65;
+    
+    // 地面死死咬住底部 2px，彻底解决底部留白
+    groundY = cvsScene.height - 2; 
+    
+    let towerHeight = Math.min(360, cvsScene.height * 0.7);
+    crossarmY = groundY - towerHeight; 
+    neckY = crossarmY + 65; 
+    topY = crossarmY - 45; 
+    insBottomY = crossarmY + 80; 
+    targetPeak = { x: cx - 45, y: topY }; 
+}
+
+function init() {
+    resetSim();
+}
+
+function resetSim() {
+    cancelAnimationFrame(animFrame);
+    stage = 0; globalTime_ms = 0; strokeTime_us = 0;
+    afterglowAlpha = 1.0; flashIntensity = 0; 
+    drawFlashoverArc = false; drawStableArc = false;
+    isFlashoverTriggered = false;
+    
+    leaderPath = []; 
+    upwardLeaderPath = [];
+    dataI = new Array(400).fill(0);
+    dataU = new Array(400).fill(0);
+    
+    btnStart.disabled = false; chkFlashover.disabled = false;
+    if(chkFlashover.checked) chkStableArc.disabled = false;
+    
+    setStatus("状态: 系统待机 (线路纯正工频运行，无干扰)", "#2980b9");
+    animFrame = requestAnimationFrame(idleLoop);
+}
+
+function setStatus(text, color) {
+    statusOverlay.innerText = text;
+    statusOverlay.style.color = color;
+}
+
+function idleLoop() {
+    if(stage !== 0) return;
+    globalTime_ms += 0.5;
+    let u_ac = GRID_VOLTAGE_PEAK * Math.sin(2 * Math.PI * 50 * (globalTime_ms * 1e-3));
+    dataI.shift(); dataI.push(0);
+    dataU.shift(); dataU.push(u_ac);
+    drawScene();
+    drawCharts();
+    animFrame = requestAnimationFrame(idleLoop);
+}
+
+// ================= 高保真 110kV 钢塔绘制 =================
+function drawTower() {
+    ctxScene.lineJoin = 'round'; ctxScene.lineCap = 'round';
+    
+    let halfBase = 70, halfNeck = 22, armW = 120, peakOffset = 45; 
+    ctxScene.strokeStyle = '#2c3e50'; 
+    
+    // 主腿桁架
+    ctxScene.lineWidth = 3.5;
+    ctxScene.beginPath();
+    ctxScene.moveTo(cx - halfBase, groundY); ctxScene.lineTo(cx - halfNeck, neckY);
+    ctxScene.moveTo(cx + halfBase, groundY); ctxScene.lineTo(cx + halfNeck, neckY);
+    ctxScene.stroke();
+    
+    // 交叉斜材
+    ctxScene.lineWidth = 1.2;
+    ctxScene.beginPath();
+    let steps = 10;
+    for(let i=0; i<steps; i++) {
+        let t1 = i/steps, t2 = (i+1)/steps;
+        let y1 = groundY - t1 * (groundY - neckY), y2 = groundY - t2 * (groundY - neckY);
+        let w1 = halfBase - t1 * (halfBase - halfNeck), w2 = halfBase - t2 * (halfBase - halfNeck);
+        ctxScene.moveTo(cx - w1, y1); ctxScene.lineTo(cx + w1, y1); 
+        if(i < steps - 1) { 
+            ctxScene.moveTo(cx - w1, y1); ctxScene.lineTo(cx + w2, y2);
+            ctxScene.moveTo(cx + w1, y1); ctxScene.lineTo(cx - w2, y2);
+        }
+    }
+    ctxScene.stroke();
+    
+    // 酒杯横担
+    ctxScene.lineWidth = 3;
+    ctxScene.beginPath();
+    ctxScene.moveTo(cx - halfNeck, neckY); ctxScene.lineTo(cx - armW, crossarmY);
+    ctxScene.moveTo(cx + halfNeck, neckY); ctxScene.lineTo(cx + armW, crossarmY);
+    ctxScene.moveTo(cx - armW, crossarmY); ctxScene.lineTo(cx + armW, crossarmY); 
+    ctxScene.stroke();
+    ctxScene.lineWidth = 1.2;
+    ctxScene.beginPath();
+    ctxScene.moveTo(cx - halfNeck, neckY); ctxScene.lineTo(cx - armW*0.4, crossarmY);
+    ctxScene.moveTo(cx + halfNeck, neckY); ctxScene.lineTo(cx + armW*0.4, crossarmY);
+    ctxScene.moveTo(cx, neckY); ctxScene.lineTo(cx, crossarmY);
+    ctxScene.stroke();
+    
+    // 避雷线支架 (猫耳)
+    ctxScene.lineWidth = 2.5;
+    ctxScene.beginPath();
+    ctxScene.moveTo(cx - peakOffset - 12, crossarmY); ctxScene.lineTo(targetPeak.x, targetPeak.y);
+    ctxScene.moveTo(cx - peakOffset + 12, crossarmY); ctxScene.lineTo(targetPeak.x, targetPeak.y);
+    ctxScene.moveTo(cx - peakOffset - 6, crossarmY - 20); ctxScene.lineTo(cx - peakOffset + 6, crossarmY - 20);
+    ctxScene.moveTo(cx + peakOffset - 12, crossarmY); ctxScene.lineTo(cx + peakOffset, topY);
+    ctxScene.moveTo(cx + peakOffset + 12, crossarmY); ctxScene.lineTo(cx + peakOffset, topY);
+    ctxScene.moveTo(cx + peakOffset - 6, crossarmY - 20); ctxScene.lineTo(cx + peakOffset + 6, crossarmY - 20);
+    ctxScene.stroke();
+
+    // 绝缘子串 
+    let insX = cx - armW + 15;
+    ctxScene.strokeStyle = '#95a5a6'; ctxScene.lineWidth = 2;
+    ctxScene.beginPath(); ctxScene.ellipse(insX, crossarmY + 6, 14, 3, 0, 0, Math.PI*2); ctxScene.stroke();
+    ctxScene.fillStyle = '#7f8c8d';
+    ctxScene.fillRect(insX - 4, crossarmY + 6, 8, insBottomY - crossarmY - 12); 
+    for(let i=1; i<=8; i++) { 
+        let iy = crossarmY + 6 + i*((insBottomY - crossarmY - 18)/9);
+        let r = i % 2 === 0 ? 15 : 10; 
+        ctxScene.beginPath(); ctxScene.moveTo(insX - r, iy); ctxScene.lineTo(insX + r, iy); 
+        ctxScene.lineWidth = 3.5; ctxScene.strokeStyle = '#ecf0f1'; ctxScene.stroke();
+    }
+    ctxScene.strokeStyle = '#95a5a6'; ctxScene.lineWidth = 2.5;
+    ctxScene.beginPath(); ctxScene.ellipse(insX, insBottomY - 6, 18, 5, 0, 0, Math.PI*2); ctxScene.stroke();
+
+    // 输电导线
+    ctxScene.strokeStyle = '#1a252f'; ctxScene.lineWidth = 4;
+    ctxScene.beginPath();
+    ctxScene.moveTo(0, insBottomY + 50); 
+    ctxScene.quadraticCurveTo(insX - 120, insBottomY, insX, insBottomY); 
+    ctxScene.quadraticCurveTo(cx, insBottomY + 60, cvsScene.width, insBottomY - 15);
+    ctxScene.stroke();
+
+    // 避雷地线
+    ctxScene.strokeStyle = '#7f8c8d'; ctxScene.lineWidth = 1.5;
+    ctxScene.beginPath(); 
+    ctxScene.moveTo(0, topY - 10); ctxScene.lineTo(targetPeak.x, targetPeak.y); 
+    ctxScene.lineTo(cx + peakOffset, topY); ctxScene.lineTo(cvsScene.width, topY + 15); 
+    ctxScene.stroke();
+}
+
+function drawScene() {
+    ctxScene.clearRect(0, 0, cvsScene.width, cvsScene.height);
+    
+    // 地平线（底边绝对对齐）
+    ctxScene.fillStyle = '#eaeded'; ctxScene.fillRect(0, groundY, cvsScene.width, cvsScene.height - groundY);
+    ctxScene.strokeStyle = '#bdc3c7'; ctxScene.lineWidth = 4; ctxScene.beginPath(); ctxScene.moveTo(0, groundY); ctxScene.lineTo(cvsScene.width, groundY); ctxScene.stroke();
+
+    // 雷电过程
+    if (stage >= 1) {
+        ctxScene.save();
+        if (stage === 1) {
+            // 先导与电荷
+            ctxScene.strokeStyle = '#5dade2'; ctxScene.lineWidth = 2.5;
+            ctxScene.beginPath(); leaderPath.forEach((p, i) => i === 0 ? ctxScene.moveTo(p.x, p.y) : ctxScene.lineTo(p.x, p.y)); ctxScene.stroke();
+            ctxScene.fillStyle = '#e74c3c'; ctxScene.font = 'bold 24px Arial';
+            leaderPath.forEach((p, i) => { if(i % 5 === 0 && i > 0) ctxScene.fillText('-', p.x + 14, p.y + 8); });
+
+            if (upwardLeaderPath.length > 0) {
+                ctxScene.strokeStyle = '#1abc9c'; ctxScene.lineWidth = 2.5;
+                ctxScene.beginPath(); upwardLeaderPath.forEach((p, i) => i === 0 ? ctxScene.moveTo(p.x, p.y) : ctxScene.lineTo(p.x, p.y)); ctxScene.stroke();
+                ctxScene.fillStyle = '#2980b9'; ctxScene.font = 'bold 22px Arial';
+                upwardLeaderPath.forEach((p, i) => { if(i % 3 === 0 && i > 0) ctxScene.fillText('+', p.x + 14, p.y + 8); });
+            }
+        } else if (stage >= 2 && afterglowAlpha > 0) {
+            // 主放电与余辉渲染 (恢复了这里的绘制控制，使得雷道随 alpha 消失)
+            ctxScene.strokeStyle = `rgba(255, 255, 255, ${afterglowAlpha})`;
+            ctxScene.shadowColor = `rgba(52, 152, 219, ${afterglowAlpha})`; 
+            ctxScene.shadowBlur = 30; ctxScene.lineWidth = 8 + afterglowAlpha * 6;
+            ctxScene.beginPath(); leaderPath.forEach((p, i) => i === 0 ? ctxScene.moveTo(p.x, p.y) : ctxScene.lineTo(p.x, p.y)); ctxScene.stroke();
+            
+            // 全屏爆闪
+            if(flashIntensity > 0) {
+                ctxScene.fillStyle = `rgba(255, 255, 255, ${flashIntensity})`;
+                ctxScene.fillRect(0, 0, cvsScene.width, cvsScene.height);
+            }
+        }
+        ctxScene.restore();
+
+        // 绝缘子闪络/电弧渲染 (与电压同步)
+        let insX = cx - 120 + 15; 
+        ctxScene.save();
+        if (drawFlashoverArc && afterglowAlpha > 0.1) {
+            ctxScene.strokeStyle = `rgba(224, 255, 255, ${afterglowAlpha})`; ctxScene.lineWidth = 2.5; 
+            ctxScene.shadowColor = '#00a8ff'; ctxScene.shadowBlur = 15;
+            for(let k=0; k<5; k++) {
+                ctxScene.beginPath(); let ay = crossarmY; ctxScene.moveTo(insX, ay);
+                while(ay < insBottomY) { ay += 12; ctxScene.lineTo(insX + (Math.random()-0.5)*35, ay); }
+                ctxScene.stroke();
+            }
+        } else if (drawStableArc) {
+            let wobble = Math.sin(globalTime_ms * 0.4) * 15; 
+            ctxScene.strokeStyle = 'rgba(243, 156, 18, 0.85)'; ctxScene.lineWidth = 9; 
+            ctxScene.shadowColor = '#e67e22'; ctxScene.shadowBlur = 25;
+            ctxScene.beginPath(); ctxScene.moveTo(insX, crossarmY);
+            ctxScene.bezierCurveTo(insX + 35 + wobble, crossarmY + 25, insX - 35 - wobble, insBottomY - 25, insX, insBottomY);
+            ctxScene.stroke();
+            ctxScene.strokeStyle = '#fff'; ctxScene.lineWidth = 3.5; ctxScene.shadowBlur = 5; ctxScene.stroke(); 
+            ctxScene.fillStyle = '#fff'; ctxScene.beginPath(); ctxScene.arc(insX, crossarmY, 6, 0, Math.PI*2); ctxScene.arc(insX, insBottomY, 6, 0, Math.PI*2); ctxScene.fill();
+        }
+        ctxScene.restore();
+    }
+
+    // 后画雷云，盖住闪电起点，显得是从云层内部劈出
+    ctxScene.fillStyle = '#4a5b6d'; 
+    ctxScene.beginPath();
+    ctxScene.arc(cloudX - 60, cloudY, 50, 0, Math.PI*2);
+    ctxScene.arc(cloudX, cloudY - 15, 65, 0, Math.PI*2);
+    ctxScene.arc(cloudX + 60, cloudY, 50, 0, Math.PI*2);
+    ctxScene.fillRect(cloudX - 60, cloudY - 15, 120, 65);
+    ctxScene.fill();
+
+    drawTower();
+}
+
+// ================= 图表渲染 =================
+function drawLineChart(ctx, cvs, data, minY, maxY, color) {
+    ctx.clearRect(0, 0, cvs.width, cvs.height);
+    ctx.strokeStyle = '#ecf0f1'; ctx.lineWidth = 1;
+    ctx.beginPath();
+    for(let i=1; i<4; i++) { let y = (i/4)*cvs.height; ctx.moveTo(0, y); ctx.lineTo(cvs.width, y); }
+    ctx.stroke();
+    
+    const zeroY = cvs.height - ((0 - minY)/(maxY - minY))*cvs.height;
+    ctx.strokeStyle = '#95a5a6'; ctx.beginPath(); ctx.moveTo(0, zeroY); ctx.lineTo(cvs.width, zeroY); ctx.stroke();
+
+    ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    const stepX = cvs.width / (data.length - 1);
+    for (let i = 0; i < data.length; i++) {
+        let val = Math.max(minY, Math.min(maxY, data[i])); 
+        let y = cvs.height - ((val - minY)/(maxY - minY))*cvs.height;
+        if (i === 0) ctx.moveTo(i * stepX, y); else ctx.lineTo(i * stepX, y);
+    }
+    ctx.stroke();
+}
+
+function drawCharts() {
+    drawLineChart(ctxCurrent, cvsCurrent, dataI, -10, 180, '#e74c3c'); 
+    drawLineChart(ctxVoltage, cvsVoltage, dataU, -1500, 1500, '#2980b9'); 
+}
+
+// ================= 严格物理逻辑 =================
+function updateSim() {
+    globalTime_ms += 0.5; 
+    let u_ac = GRID_VOLTAGE_PEAK * Math.sin(2 * Math.PI * 50 * (globalTime_ms * 1e-3)); 
+    let current_t = 0;
+    let voltage_t = u_ac;
+
+    drawFlashoverArc = false;
+    drawStableArc = false;
+
+    if (stage === 1) {
+        let lastP = leaderPath[leaderPath.length - 1];
+        
+        // 缓慢下行
+        if (lastP.y < targetPeak.y - 150) {
+            leaderPath.push({ x: lastP.x + (targetPeak.x - lastP.x)*0.03 + (Math.random()-0.5)*12, y: lastP.y + 1.5 });
+        } else {
+            if (upwardLeaderPath.length === 0) upwardLeaderPath.push({x: targetPeak.x, y: targetPeak.y});
+            let lastUp = upwardLeaderPath[upwardLeaderPath.length - 1];
+            
+            upwardLeaderPath.push({ x: lastUp.x + (lastP.x - lastUp.x)*0.04 + (Math.random()-0.5)*4, y: lastUp.y - 1.5 });
+            leaderPath.push({ x: lastP.x + (lastUp.x - lastP.x)*0.08, y: lastP.y + 1.5 });
+
+            if (leaderPath[leaderPath.length-1].y >= upwardLeaderPath[upwardLeaderPath.length-1].y) {
+                for(let i = upwardLeaderPath.length - 1; i >= 0; i--) { leaderPath.push(upwardLeaderPath[i]); }
+                stage = 2; strokeTime_us = 0; flashIntensity = 1.0; 
+                setStatus("状态: 正负电荷中和，发生主放电！", "#c0392b");
+            }
+        }
+    } 
+    else if (stage >= 2) {
+        strokeTime_us += 0.5; 
+        
+        // 双指数雷电流 (永不截断)
+        current_t = PEAK_CURRENT * 1.05 * (Math.exp(-22000 * (strokeTime_us * 1e-6)) - Math.exp(-2000000 * (strokeTime_us * 1e-6)));
+        if (current_t < 0.1) current_t = 0; 
+        
+        // 阶段转移逻辑：彻底恢复被误删的余辉递减代码
+        if (stage === 2) {
+            flashIntensity -= 0.05; 
+            if (strokeTime_us > 40) { 
+                stage = 3; 
+                setStatus("状态: 余辉阶段，雷电通道等离子体逐渐冷却", "#d35400");
+            }
+        } else if (stage === 3) {
+            // 【核心修复】：让雷电通道透明度逐渐衰减至0
+            afterglowAlpha -= 0.005; 
+            if (afterglowAlpha <= 0) { 
+                stage = 4; 
+                afterglowAlpha = 0; 
+            }
+        }
+
+        // 闪络状态机
+        if (chkFlashover.checked && strokeTime_us > FLASHOVER_TIME && !isFlashoverTriggered) {
+            isFlashoverTriggered = true;
+            if (stage < 4) setStatus("状态: 绝缘子沿面冲击闪络！产生高幅暂态过电压", "#e67e22");
+        }
+
+        // 电压计算与电弧同步
+        if (!chkFlashover.checked || !isFlashoverTriggered) {
+            voltage_t = u_ac; 
+            if (stage === 4) setStatus("状态: 线路绝缘耐受住冲击，完美恢复工频正弦运行", "#27ae60");
+        } else {
+            let arcVisible = false;
+
+            // 闪络期间：电压脉冲 + 冲击电弧
+            if (stage === 2 || (stage === 3 && !chkStableArc.checked && afterglowAlpha > 0.1)) {
+                voltage_t = u_ac + current_t * 8; 
+                drawFlashoverArc = true;
+                arcVisible = true;
+            } 
+            // 稳定电弧期间：短路低压 + 工频电弧
+            else if (stage >= 3 && chkStableArc.checked) {
+                voltage_t = (Math.random()-0.5) * 15; 
+                drawStableArc = true;
+                arcVisible = true;
+                if (stage === 4) setStatus("状态: 形成工频稳定电弧，线路发生永久性接地短路", "#c0392b");
+            }
+
+            // 同步恢复绝缘
+            if (!arcVisible) {
+                voltage_t = u_ac; 
+                if (stage === 4) setStatus("状态: 闪络通道熄灭，未转变为稳定电弧，系统恢复绝缘", "#27ae60");
+            }
+        }
+
+        if (stage === 4) {
+            btnStart.disabled = false; chkFlashover.disabled = false;
+            if(chkFlashover.checked) chkStableArc.disabled = false;
+        }
+    }
+
+    dataI.shift(); dataI.push(current_t);
+    dataU.shift(); dataU.push(voltage_t);
+
+    drawScene();
+    drawCharts();
+    
+    // 继续绘制直到稳态一小段时间后停止
+    if (stage < 4 || (stage === 4 && globalTime_ms < 1500)) {
+        animFrame = requestAnimationFrame(updateSim);
+    }
+}
+
+btnStart.addEventListener('click', () => {
+    cancelAnimationFrame(animFrame); 
+    stage = 1;
+    // 动态绑定起劈点！彻底解决雷电脱节 Bug
+    leaderPath = [{ x: cloudX, y: cloudY + 15 }];
+    upwardLeaderPath = [];
+    
+    btnStart.disabled = true; chkFlashover.disabled = true; chkStableArc.disabled = true;
+    setStatus("状态: 雷电先导极慢速下行寻路中...", "#2980b9");
+    animFrame = requestAnimationFrame(updateSim);
+});
+
+btnReset.addEventListener('click', resetSim);
+
+init();
+</script>
+</body>
+</html>

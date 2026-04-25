@@ -1,0 +1,98 @@
+.sim-overlay-toggle {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 9998;
+  border: 0;
+  border-radius: 999px;
+  padding: 10px 16px;
+  font: inherit;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, #2e66b4, #163f77);
+  box-shadow: 0 12px 24px rgba(18, 57, 109, 0.22);
+  cursor: pointer;
+}
+
+.sim-overlay-card {
+  position: fixed;
+  right: 20px;
+  top: 20px;
+  z-index: 9997;
+  width: min(360px, calc(100vw - 40px));
+  max-height: calc(100vh - 100px);
+  overflow: auto;
+  border-radius: 18px;
+  padding: 16px 18px;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid rgba(35, 90, 166, 0.12);
+  box-shadow: 0 20px 40px rgba(18, 57, 109, 0.16);
+  backdrop-filter: blur(8px);
+}
+
+.sim-overlay-card[hidden] {
+  display: none !important;
+}
+
+.sim-overlay-card h3,
+.sim-overlay-card h4,
+.sim-overlay-card p,
+.sim-overlay-card ul {
+  margin: 0;
+}
+
+.sim-overlay-card h3 {
+  font-size: 20px;
+  color: #12396d;
+}
+
+.sim-overlay-card h4 {
+  margin-top: 12px;
+  font-size: 14px;
+  color: #235aa6;
+}
+
+.sim-overlay-card p,
+.sim-overlay-card li {
+  margin-top: 8px;
+  line-height: 1.7;
+  color: #33485f;
+  font-size: 13px;
+}
+
+.sim-overlay-card ul {
+  padding-left: 18px;
+}
+
+.sim-overlay-card__eyebrow {
+  font-size: 12px;
+  color: #6d7d90;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.sim-overlay-card__close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  font-size: 18px;
+  color: #12396d;
+  background: rgba(35, 90, 166, 0.08);
+  cursor: pointer;
+}
+
+.sim-overlay-card__hint {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(240, 165, 59, 0.1);
+  color: #7c4f10;
+}
+
+.sim-formula {
+  font-family: "Cambria Math", "Times New Roman", serif;
+}

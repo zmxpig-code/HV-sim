@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>输电线路感应雷过电压动态仿真 (短波长/窄脉冲版)</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f0f4f8;
+            color: #333;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        h1 {
+            color: #2c3e50;
+            text-align: center;
+            font-size: 24px;
+            margin-bottom: 20px;
+        }
+
+        .container {
+            display: flex;
+            flex-direction: column;
+            width: 100%;
+            max-width: 900px;
+            background: #fff;
+            border-radius: 12px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.15);
+            overflow: hidden;
+        }
+
+        /* 动画演示区域 */
+        .stage {
+            position: relative;
+            width: 100%;
+            height: 400px;
+            background: linear-gradient(to bottom, #87CEEB 0%, #d4eaf5 60%, #b3cddb 100%);
+            overflow: hidden;
+            border-bottom: 2px solid #ddd;
+        }
+
+        /* 雷云 */
+        .cloud {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 280px;
+            height: 80px;
+            background: #546e7a;
+            border-radius: 50px;
+            box-shadow: inset -10px -10px 0 rgba(0,0,0,0.2), 0 8px 20px rgba(0,0,0,0.3);
+            z-index: 10;
+        }
+        .cloud::before, .cloud::after {
+            content: '';
+            position: absolute;
+            background: #546e7a;
+            border-radius: 50%;
+        }
+        .cloud::before { width: 110px; height: 110px; top: -45px; left: 30px; }
+        .cloud::after { width: 130px; height: 130px; top: -55px; right: 30px; }
+
+        /* 雷云内的负电荷 (修改为蓝色，并与通道内电荷发光效果一致) */
+        .cloud-charge {
+            position: absolute;
+            color: #2196F3; 
+            font-size: 24px;
+            font-weight: 900;
+            text-shadow: 0 0 3px #fff, 0 0 6px rgba(0,0,0,0.8);
+            z-index: 11;
+            user-select: none;
+        }
+
+        /* 输电导线 */
+        .wire {
+            position: absolute;
+            bottom: 100px;
+            left: 0;
+            width: 100%;
+            height: 4px;
+            background: #222;
+            z-index: 8;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+        }
+
+        /* 大地 */
+        .ground {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            height: 40px; 
+            background: #6d4c41;
+            z-index: 15;
+            border-top: 4px solid #5d4037;
+        }
+
+        /* 建筑物 */
+        .building {
+            position: absolute;
+            bottom: 40px; 
+            left: 50%;
+            transform: translateX(-50%);
+            width: 44px;
+            height: 22px;
+            background: #bdc3c7;
+            z-index: 7;
+            border: 2px solid #7f8c8d;
+            border-bottom: none;
+        }
+        .building::before {
+            content: '';
+            position: absolute;
+            top: -18px;
+            left: -10px;
+            border-left: 30px solid transparent;
+            border-right: 30px solid transparent;
+            border-bottom: 18px solid #c0392b; 
+        }
+        .building::after {
+            content: '';
+            position: absolute;
+            top: 5px; left: 6px; width: 10px; height: 12px; background: #ecf0f1;
+            box-shadow: 20px 0 0 #ecf0f1; 
+        }
+
+        /* 第一阶段 DOM 导线上的正电荷容器 */
+        #chargesContainer {
+            position: absolute;
+            width: 100%; height: 100%;
+            top: 0; left: 0;
+            z-index: 30;
+            pointer-events: none;
+        }
+
+        .wire-charge {
+            position: absolute;
+            color: #d32f2f;
+            font-weight: 900;
+            font-size: 16px; 
+            user-select: none;
+        }
+
+        /* 第二阶段 精准物理行波引擎画板 */
+        .voltage-wave-canvas {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            z-index: 25; 
+            pointer-events: none;
+        }
+
+        /* 通道内电荷容器 */
+        .channel-charges {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            z-index: 12;
+        }
+        .charge-symbol {
+            position: absolute;
+            font-weight: 900;
+            font-size: 22px;
+            user-select: none;
+            transform: translate(-50%, -50%); 
+        }
+        .charge-symbol.neg { color: #2196F3; text-shadow: 0 0 3px #fff, 0 0 6px rgba(0,0,0,0.8); }
+        .charge-symbol.pos { color: #f44336; text-shadow: 0 0 3px #fff, 0 0 6px rgba(0,0,0,0.8); }
+
+        /* 遮罩层状态 */
+        #downLeaderCharges, #fieldLinesGroup {
+            clip-path: inset(0px 0px 400px 0px); 
+            -webkit-clip-path: inset(0px 0px 400px 0px);
+        }
+        
+        #upLeaderCharges {
+            clip-path: inset(321px 0 0 0); 
+            -webkit-clip-path: inset(321px 0 0 0);
+            opacity: 0; 
+        }
+
+        /* SVG 综合图层 */
+        .svg-layer {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            pointer-events: none;
+            z-index: 5;
+        }
+        
+        .eline {
+            fill: none;
+            stroke: rgba(25, 118, 210, 0.55); 
+            stroke-width: 1.5;
+        }
+
+        /* 闪电通道 */
+        .lightning-down-outline { fill: none; stroke: #e53935; stroke-width: 10; filter: drop-shadow(0 0 8px rgba(229, 57, 53, 0.8)); stroke-dasharray: 260; stroke-dashoffset: 260; }
+        .lightning-down-core { fill: none; stroke: #ffffff; stroke-width: 4; stroke-dasharray: 260; stroke-dashoffset: 260; }
+        .lightning-up-outline { fill: none; stroke: #4caf50; stroke-width: 8; filter: drop-shadow(0 0 6px rgba(76, 175, 80, 0.8)); stroke-dasharray: 75; stroke-dashoffset: 75; }
+        .lightning-up-core { fill: none; stroke: #ffffff; stroke-width: 3; stroke-dasharray: 75; stroke-dashoffset: 75; }
+
+        /* 闪电白屏特效 */
+        .flash-overlay {
+            position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+            background: #fff; opacity: 0; pointer-events: none; z-index: 40; 
+        }
+
+        .panel { padding: 25px; display: flex; flex-direction: column; gap: 15px; }
+        .controls { display: flex; gap: 12px; justify-content: center; margin-bottom: 5px; flex-wrap: wrap; }
+        button {
+            padding: 12px 24px; font-size: 16px; font-weight: bold; color: #fff;
+            background-color: #007bff; border: none; border-radius: 8px; cursor: pointer;
+            transition: all 0.2s; box-shadow: 0 4px 6px rgba(0,0,0,0.15);
+        }
+        button:hover { filter: brightness(1.1); transform: translateY(-2px); box-shadow: 0 6px 12px rgba(0,0,0,0.2); }
+        button:active { transform: translateY(0); }
+        button:disabled { background-color: #b0bec5; cursor: not-allowed; box-shadow: none; transform: none; filter: none; }
+        #btnPause { background-color: #e67e22; } 
+
+        .description { background: #f8f9fa; border-left: 6px solid #007bff; padding: 18px; border-radius: 6px; font-size: 15.5px; line-height: 1.7; min-height: 120px; }
+        .description strong { color: #1a252f; display: block; margin-bottom: 10px; font-size: 18px; }
+    </style>
+    <link rel="stylesheet" href="./sim-overlay.css">
+</head>
+<body>
+
+    <h1>输电线路感应雷过电压动态仿真</h1>
+
+    <div class="container">
+        <div class="stage" id="stage">
+            <div class="cloud" id="cloud"></div>
+            
+            <div class="building"></div>
+            <div class="wire" id="wire"></div>
+            <div class="ground"></div>
+            
+            <canvas id="waveCanvas" width="900" height="400" class="voltage-wave-canvas"></canvas>
+            
+            <div class="channel-charges" id="downLeaderCharges">
+                <div class="charge-symbol neg" style="left: 448px; top: 85px;">-</div>
+                <div class="charge-symbol neg" style="left: 445px; top: 90px;">-</div>
+                <div class="charge-symbol neg" style="left: 443px; top: 95px;">-</div>
+                <div class="charge-symbol neg" style="left: 440px; top: 100px;">-</div>
+                <div class="charge-symbol neg" style="left: 442px; top: 110px;">-</div>
+                <div class="charge-symbol neg" style="left: 445px; top: 115px;">-</div>
+                <div class="charge-symbol neg" style="left: 448px; top: 120px;">-</div>
+                <div class="charge-symbol neg" style="left: 452px; top: 125px;">-</div>
+                <div class="charge-symbol neg" style="left: 455px; top: 130px;">-</div>
+                <div class="charge-symbol neg" style="left: 453px; top: 140px;">-</div>
+                <div class="charge-symbol neg" style="left: 450px; top: 145px;">-</div>
+                <div class="charge-symbol neg" style="left: 448px; top: 150px;">-</div>
+                <div class="charge-symbol neg" style="left: 445px; top: 155px;">-</div>
+                <div class="charge-symbol neg" style="left: 443px; top: 160px;">-</div>
+                <div class="charge-symbol neg" style="left: 445px; top: 170px;">-</div>
+                <div class="charge-symbol neg" style="left: 448px; top: 175px;">-</div>
+                <div class="charge-symbol neg" style="left: 450px; top: 180px;">-</div>
+                <div class="charge-symbol neg" style="left: 452px; top: 185px;">-</div>
+                <div class="charge-symbol neg" style="left: 454px; top: 190px;">-</div>
+                <div class="charge-symbol neg" style="left: 451px; top: 200px;">-</div>
+                <div class="charge-symbol neg" style="left: 449px; top: 205px;">-</div>
+                <div class="charge-symbol neg" style="left: 448px; top: 210px;">-</div>
+                <div class="charge-symbol neg" style="left: 446px; top: 215px;">-</div>
+                <div class="charge-symbol neg" style="left: 445px; top: 220px;">-</div>
+                <div class="charge-symbol neg" style="left: 445px; top: 230px;">-</div>
+                <div class="charge-symbol neg" style="left: 446px; top: 235px;">-</div>
+                <div class="charge-symbol neg" style="left: 447px; top: 240px;">-</div>
+                <div class="charge-symbol neg" style="left: 448px; top: 245px;">-</div>
+                <div class="charge-symbol neg" style="left: 449px; top: 250px;">-</div>
+                <div class="charge-symbol neg" style="left: 449px; top: 255px;">-</div>
+            </div>
+            
+            <div class="channel-charges" id="upLeaderCharges">
+                <div class="charge-symbol pos" style="left: 452px; top: 315px;">+</div>
+                <div class="charge-symbol pos" style="left: 453px; top: 310px;">+</div>
+                <div class="charge-symbol pos" style="left: 455px; top: 305px;">+</div>
+                <div class="charge-symbol pos" style="left: 450px; top: 295px;">+</div>
+                <div class="charge-symbol pos" style="left: 447px; top: 290px;">+</div>
+                <div class="charge-symbol pos" style="left: 445px; top: 285px;">+</div>
+                <div class="charge-symbol pos" style="left: 446px; top: 275px;">+</div>
+                <div class="charge-symbol pos" style="left: 448px; top: 270px;">+</div>
+                <div class="charge-symbol pos" style="left: 449px; top: 265px;">+</div>
+            </div>
+
+            <svg class="svg-layer" viewBox="0 0 900 400" preserveAspectRatio="xMidYMid slice">
+                <defs>
+                    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                        <path d="M 0 0 L 10 5 L 0 10 z" fill="rgba(25, 118, 210, 0.7)" />
+                    </marker>
+                </defs>
+                
+                <g id="fieldLinesGroup">
+                    <path d="M 150 360 Q 250 150 440 100" class="eline" marker-end="url(#arrow)"/>
+                    <path d="M 250 360 Q 320 200 443 160" class="eline" marker-end="url(#arrow)"/>
+                    <path d="M 350 360 Q 380 260 446 220" class="eline" marker-end="url(#arrow)"/>
+                    <path d="M 750 360 Q 650 150 460 100" class="eline" marker-end="url(#arrow)"/>
+                    <path d="M 650 360 Q 580 200 457 160" class="eline" marker-end="url(#arrow)"/>
+                    <path d="M 550 360 Q 520 260 454 220" class="eline" marker-end="url(#arrow)"/>
+                </g>
+
+                <path id="downLeaderOutline" class="lightning-down-outline" d="M 450 80 L 438 105 L 458 135 L 442 165 L 455 195 L 444 225 L 450 260" />
+                <path id="downLeaderCore" class="lightning-down-core" d="M 450 80 L 438 105 L 458 135 L 442 165 L 455 195 L 444 225 L 450 260" />
+                
+                <path id="upLeaderOutline" class="lightning-up-outline" d="M 450 321 L 456 300 L 444 280 L 450 260" />
+                <path id="upLeaderCore" class="lightning-up-core" d="M 450 321 L 456 300 L 444 280 L 450 260" />
+            </svg>
+
+            <div id="chargesContainer"></div>
+            <div class="flash-overlay" id="flashOverlay"></div>
+        </div>
+
+        <div class="panel">
+            <div class="controls">
+                <button id="btnReset" onclick="resetSim()">复位环境</button>
+                <button id="btnStage1" onclick="playStage1()">1. 先导发展与空间电场建立</button>
+                <button id="btnStage2" onclick="playStage2()" disabled>2. 迎面先导与主放电</button>
+                <button id="btnPause" onclick="togglePause()" disabled>暂停演示</button>
+            </div>
+            
+            <div class="description" id="descText">
+                <strong>初始状态</strong>
+                雷云在空中聚集，孕育大量的自由负电荷。下方大地存在建筑等突出物。
+            </div>
+        </div>
+    </div>
+
+<script src="./sim-overlays.js"></script>
+<script>
+        const cloud = document.getElementById('cloud');
+        const downLeaderOutline = document.getElementById('downLeaderOutline');
+        const downLeaderCore = document.getElementById('downLeaderCore');
+        const upLeaderOutline = document.getElementById('upLeaderOutline');
+        const upLeaderCore = document.getElementById('upLeaderCore');
+        const fieldLinesGroup = document.getElementById('fieldLinesGroup');
+        const downLeaderCharges = document.getElementById('downLeaderCharges');
+        const upLeaderCharges = document.getElementById('upLeaderCharges');
+        const chargesContainer = document.getElementById('chargesContainer');
+        const flashOverlay = document.getElementById('flashOverlay');
+        const descText = document.getElementById('descText');
+        
+        // Canvas 相关元素
+        const waveCanvas = document.getElementById('waveCanvas');
+        const ctx = waveCanvas.getContext('2d');
+        
+        const btnStage1 = document.getElementById('btnStage1');
+        const btnStage2 = document.getElementById('btnStage2');
+        const btnPause = document.getElementById('btnPause');
+
+        let wireCharges = []; 
+        let cloudChargeElems = [];
+        let animationFrameId = null;
+        
+        let isPaused = false;
+        let activeAnimations = []; 
+        let stage1Progress = 0;
+        let stage2Progress = 0;
+        let lastTimestamp = null;
+
+        // 物理引擎变量
+        let simTime = 0;
+        let canvasAnimId = null;
+        let lastCanvasTime = null;
+        let canvasParticles = [];
+
+        function togglePause() {
+            isPaused = !isPaused;
+            if (isPaused) {
+                btnPause.innerText = '继续演示';
+                btnPause.style.backgroundColor = '#2ecc71'; 
+                activeAnimations.forEach(a => a.pause());
+            } else {
+                btnPause.innerText = '暂停演示';
+                btnPause.style.backgroundColor = '#e67e22'; 
+                lastTimestamp = performance.now();
+                lastCanvasTime = performance.now(); 
+                activeAnimations.forEach(a => a.play());
+            }
+        }
+
+        function initCloudCharges() {
+            cloudChargeElems.forEach(el => el.remove());
+            cloudChargeElems = [];
+            for(let i = 0; i < 20; i++) {
+                const charge = document.createElement('div');
+                charge.className = 'cloud-charge';
+                charge.innerText = '-';
+                charge.style.left = `${20 + Math.random() * 240}px`;
+                charge.style.top = `${10 + Math.random() * 45}px`;
+                cloud.appendChild(charge);
+                cloudChargeElems.push(charge);
+            }
+        }
+
+        function resetSim() {
+            if (animationFrameId) cancelAnimationFrame(animationFrameId);
+            if (canvasAnimId) cancelAnimationFrame(canvasAnimId);
+            
+            isPaused = false;
+            stage1Progress = 0;
+            stage2Progress = 0;
+            simTime = 0;
+            lastTimestamp = null;
+            lastCanvasTime = null;
+            
+            activeAnimations.forEach(a => a.cancel());
+            activeAnimations = [];
+            
+            btnPause.disabled = true;
+            btnPause.innerText = '暂停演示';
+            btnPause.style.backgroundColor = '#e67e22';
+
+            downLeaderOutline.style.strokeDashoffset = '260'; downLeaderOutline.style.opacity = '1';
+            downLeaderCore.style.strokeDashoffset = '260'; downLeaderCore.style.opacity = '1';
+            upLeaderOutline.style.strokeDashoffset = '75'; upLeaderOutline.style.opacity = '1';
+            upLeaderCore.style.strokeDashoffset = '75'; upLeaderCore.style.opacity = '1';
+
+            let initClipDown = 'inset(0px 0px 400px 0px)';
+            fieldLinesGroup.style.clipPath = initClipDown; fieldLinesGroup.style.webkitClipPath = initClipDown; fieldLinesGroup.style.opacity = '1';
+            downLeaderCharges.style.clipPath = initClipDown; downLeaderCharges.style.webkitClipPath = initClipDown; downLeaderCharges.style.opacity = '1';
+            upLeaderCharges.style.clipPath = 'inset(321px 0 0 0)'; upLeaderCharges.style.webkitClipPath = 'inset(321px 0 0 0)'; upLeaderCharges.style.opacity = '0'; 
+
+            flashOverlay.style.opacity = '0';
+            cloud.style.opacity = '1';
+            
+            // 清理并恢复DOM电荷容器
+            chargesContainer.style.opacity = '1';
+            chargesContainer.innerHTML = '';
+            wireCharges = [];
+            
+            // 清理物理引擎 Canvas 画布
+            ctx.clearRect(0, 0, waveCanvas.width, waveCanvas.height);
+            canvasParticles = [];
+            
+            initCloudCharges();
+            
+            btnStage1.disabled = false;
+            btnStage2.disabled = true;
+
+            descText.innerHTML = `<strong>初始状态</strong>雷云在空中聚集，孕育大量的自由负电荷。下方大地存在建筑等突出物。`;
+        }
+
+        function playStage1() {
+            btnStage1.disabled = true;
+            btnPause.disabled = false;
+            const stage1Duration = 4.5; 
+            
+            for(let i = -20; i <= 20; i++) {
+                if (i === 0) continue; 
+                const elem = document.createElement('div');
+                elem.className = 'wire-charge';
+                elem.innerText = '+';
+                const isTopRow = Math.abs(i) % 2 === 1;
+                // 使得电荷正好位于导线(bottom: 100px)上下微小的范围内
+                elem.style.bottom = isTopRow ? '106px' : '94px'; 
+                
+                let startLeft = i < 0 ? '-15%' : '115%'; 
+                elem.style.left = startLeft;
+                
+                const sign = Math.sign(i);
+                const offset = sign * (Math.pow(Math.abs(i), 1.3) * 3.5); 
+                let targetLeft = `calc(50% + ${offset}px)`;
+                
+                chargesContainer.appendChild(elem);
+                wireCharges.push({ elem, sign, offset });
+                
+                let anim = elem.animate([
+                    { left: startLeft }, { left: targetLeft }
+                ], { duration: stage1Duration * 1000, easing: 'cubic-bezier(0.25, 0.1, 0.25, 1)', fill: 'forwards' });
+                activeAnimations.push(anim);
+            }
+
+            requestAnimationFrame((now) => {
+                lastTimestamp = now;
+                function animateStep(timestamp) {
+                    let dt = timestamp - lastTimestamp;
+                    lastTimestamp = timestamp;
+
+                    if (!isPaused) {
+                        stage1Progress += dt / (stage1Duration * 1000);
+                        if (stage1Progress > 1) stage1Progress = 1;
+
+                        let leaderY = 80 + stage1Progress * 180;
+                        let fieldMaskY = 80 + stage1Progress * 280; 
+                        
+                        let leaderClipStyle = `inset(0px 0px ${400 - leaderY}px 0px)`;
+                        downLeaderCharges.style.clipPath = leaderClipStyle; downLeaderCharges.style.webkitClipPath = leaderClipStyle;
+                        let fieldClipStyle = `inset(0px 0px ${400 - fieldMaskY}px 0px)`;
+                        fieldLinesGroup.style.clipPath = fieldClipStyle; fieldLinesGroup.style.webkitClipPath = fieldClipStyle;
+
+                        downLeaderOutline.style.strokeDashoffset = 260 * (1 - stage1Progress);
+                        downLeaderCore.style.strokeDashoffset = 260 * (1 - stage1Progress);
+                    }
+
+                    if (stage1Progress < 1) animationFrameId = requestAnimationFrame(animateStep);
+                    else if (!isPaused) {
+                        btnStage2.disabled = false; btnPause.disabled = true; 
+                    }
+                }
+                animationFrameId = requestAnimationFrame(animateStep);
+            });
+
+            descText.innerHTML = `<strong>1. 先导发展与空间电场建立 (支持随时暂停)</strong>带有红边白芯的先导向下发展。注意观察：<br>① 先导内含有高密度的蓝色负电荷群。<br>② 左右各3根电力线如幕布般滑落至大地。<br>③ 线路正电荷向中间滑移，形成高梯度分布（静电场约束）。`;
+        }
+
+        function playStage2() {
+            btnStage2.disabled = true;
+            btnPause.disabled = false;
+            
+            descText.innerHTML = `<strong>2. 迎面先导触发与主放电消散 (支持随时暂停)</strong>主放电瞬间引发！静电场瞬间崩溃。<br>失去约束的导线中心正电荷转化为伴随<b>双向双指数电压波</b>向两侧高速迁移的物理行波。<br>电荷沿导线水平迁移，其密度随波峰同步演变，并在传播途中由于线路衰减而平滑消散。`;
+
+            upLeaderCharges.style.opacity = '1'; 
+            const s2Dur = 0.4; 
+            
+            requestAnimationFrame((now) => {
+                lastTimestamp = now;
+                function animateS2(timestamp) {
+                    let dt = timestamp - lastTimestamp;
+                    lastTimestamp = timestamp;
+
+                    if (!isPaused) {
+                        stage2Progress += dt / (s2Dur * 1000);
+                        if (stage2Progress > 1) stage2Progress = 1;
+                        
+                        let clipStyle = `inset(${321 - stage2Progress * 61}px 0px 0px 0px)`;
+                        upLeaderCharges.style.clipPath = clipStyle; upLeaderCharges.style.webkitClipPath = clipStyle;
+                        upLeaderOutline.style.strokeDashoffset = 75 * (1 - stage2Progress);
+                        upLeaderCore.style.strokeDashoffset = 75 * (1 - stage2Progress);
+                    }
+                    
+                    if(stage2Progress < 1) animationFrameId = requestAnimationFrame(animateS2);
+                    else if (!isPaused) triggerMainDischarge();
+                }
+                animationFrameId = requestAnimationFrame(animateS2);
+            });
+        }
+        
+        // 核心集成区：触发主放电并接管物理引擎
+        function triggerMainDischarge() {
+            // 闪电白屏与环境淡出
+            let flash = flashOverlay.animate([
+                { opacity: 0.6, offset: 0 }, { opacity: 0.2, offset: 0.2 }, { opacity: 0.5, offset: 0.4 }, { opacity: 0, offset: 1 }
+            ], { duration: 700, easing: 'ease-out', fill: 'forwards' });
+            activeAnimations.push(flash);
+            
+            let fadeOutTargets = [fieldLinesGroup, downLeaderOutline, downLeaderCore, upLeaderOutline, upLeaderCore, downLeaderCharges, upLeaderCharges];
+            fadeOutTargets.forEach(el => {
+                let a = el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, easing: 'ease', fill: 'forwards' });
+                activeAnimations.push(a);
+            });
+            
+            cloud.animate([{ opacity: 1 }, { opacity: 0.2 }], { duration: 800, fill: 'forwards' });
+            cloudChargeElems.forEach(el => el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 800, fill: 'forwards' }));
+
+            // ======= 物理引擎介入 =======
+            // 1. 瞬间隐藏所有第一阶段作为动画铺垫的 DOM 正电荷
+            chargesContainer.style.opacity = '0'; 
+
+            // 2. 根据原DOM排布位置，生成Canvas精确电荷粒子数据模型
+            canvasParticles = wireCharges.map(item => {
+                let finalX = 450 + item.offset; 
+                // 准确获取 DOM 元素在画布上的 Y 坐标，锁定在导线高度
+                let finalY = item.elem.style.bottom === '106px' ? 400 - 106 : 400 - 94;
+                return {
+                    startX: finalX,
+                    baseY: finalY, // 此为粒子严格绑定的物理 Y 坐标
+                    direction: item.sign === 0 ? (Math.random() > 0.5 ? 1 : -1) : item.sign,
+                    phaseShift: Math.abs(item.offset) / 6 // 相位延迟，映射波形宽度
+                };
+            });
+
+            // 3. 启动 Canvas 物理行波渲染循环
+            simTime = 0;
+            lastCanvasTime = performance.now();
+            canvasAnimId = requestAnimationFrame(renderPhysicsWave);
+        }
+
+        function renderPhysicsWave(timestamp) {
+            if (!lastCanvasTime) lastCanvasTime = timestamp;
+            let dt = timestamp - lastCanvasTime;
+            lastCanvasTime = timestamp;
+
+            if (!isPaused) {
+                simTime += dt / 14; // 时间演进步长
+            }
+
+            // 清理上一帧
+            ctx.clearRect(0, 0, waveCanvas.width, waveCanvas.height);
+
+            const centerX = 450;
+            const wireBaseY = 300; // 导线的准确 Y 坐标
+            const maxAmp = 140; // 电压幅值(像素)
+            const v = 8;        // 行波波速
+            
+            /* 【主要修改点】将时间常数放大 3 倍，使得波形衰减速度变快，空间跨度缩短至原来的 1/3 */
+            const alpha = 0.15; // 波尾时间常数 (原为0.05)
+            const beta = 2.4;   // 波头时间常数 (原为0.8)
+            const loss = 0.003; // 线路传播能量损耗常数
+
+            // === 绘制双指数物理波包络线与填充 (抽象的电压标量场) ===
+            function drawHalfWave(startX, endX, dir) {
+                let grad = ctx.createLinearGradient(0, wireBaseY - maxAmp, 0, wireBaseY);
+                grad.addColorStop(0, 'rgba(229, 57, 53, 0.45)');
+                grad.addColorStop(1, 'rgba(229, 57, 53, 0.0)');
+                
+                // 1. 填充阴影部分
+                ctx.beginPath();
+                ctx.moveTo(startX, wireBaseY);
+                for(let x = startX; dir > 0 ? x <= endX : x >= endX; x += dir * 2) {
+                    let dist = Math.abs(x - centerX);
+                    let lt = simTime - dist / v;
+                    let v_val = 0;
+                    if (lt > 0) {
+                        v_val = maxAmp * (Math.exp(-alpha * lt) - Math.exp(-beta * lt)) * Math.exp(-loss * dist);
+                    }
+                    ctx.lineTo(x, wireBaseY - v_val);
+                }
+                ctx.lineTo(endX, wireBaseY);
+                ctx.lineTo(startX, wireBaseY);
+                ctx.fillStyle = grad;
+                ctx.fill();
+
+                // 2. 勾勒波峰包络线
+                ctx.beginPath();
+                for(let x = startX; dir > 0 ? x <= endX : x >= endX; x += dir * 2) {
+                    let dist = Math.abs(x - centerX);
+                    let lt = simTime - dist / v;
+                    let v_val = 0;
+                    if (lt > 0) {
+                        v_val = maxAmp * (Math.exp(-alpha * lt) - Math.exp(-beta * lt)) * Math.exp(-loss * dist);
+                    }
+                    if (x === startX) ctx.moveTo(x, wireBaseY - v_val);
+                    else ctx.lineTo(x, wireBaseY - v_val);
+                }
+                ctx.strokeStyle = 'rgba(229, 57, 53, 0.95)';
+                ctx.lineWidth = 2.5;
+                ctx.stroke();
+            }
+
+            drawHalfWave(centerX, waveCanvas.width, 1);  // 右行波
+            drawHalfWave(centerX, 0, -1);                // 左行波
+
+            // === 绘制沿导线物理迁移的实际正电荷 ===
+            ctx.font = "900 16px 'Segoe UI'";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+
+            canvasParticles.forEach(p => {
+                let localTime = simTime - p.phaseShift; 
+                
+                if (localTime > 0) {
+                    // 【关键修正：沿线水平迁移】计算物理距离
+                    let distance = v * localTime;
+                    let currentX = p.startX + p.direction * distance;
+                    
+                    // 【核心改动】：Y坐标死死锁定在原导线高度，不随电压幅值起伏
+                    let currentY = p.baseY; 
+                    
+                    // 电压计算仅用于关联电荷的消散程度（透明度）
+                    let spatialLoss = Math.exp(-loss * distance);
+                    let voltage = maxAmp * (Math.exp(-alpha * localTime) - Math.exp(-beta * localTime)) * spatialLoss;
+
+                    let opacity = (voltage / maxAmp) * 1.5;
+                    opacity = Math.max(0, Math.min(1, opacity));
+
+                    if (opacity > 0.05 && currentX > 0 && currentX < waveCanvas.width) {
+                        ctx.fillStyle = `rgba(211, 47, 47, ${opacity})`;
+                        ctx.fillText("+", currentX, currentY); // 电荷仅在导线上渲染
+                    }
+                } else {
+                    // 主放电初期尚未被波带走的中心电荷就地消散
+                    let fadeOpacity = Math.max(0, 1 - simTime / 15);
+                    if (fadeOpacity > 0.05) {
+                        ctx.fillStyle = `rgba(211, 47, 47, ${fadeOpacity})`;
+                        ctx.fillText("+", p.startX, p.baseY); // 同样死死锁定在导线上
+                    }
+                }
+            });
+
+            if (simTime < 250) { 
+                canvasAnimId = requestAnimationFrame(renderPhysicsWave);
+            } else {
+                btnPause.disabled = true;
+            }
+        }
+
+        window.onload = resetSim;
+    </script>
+</body>
+</html>

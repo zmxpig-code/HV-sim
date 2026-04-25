@@ -1,0 +1,340 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>高电压技术智能交互教/学平台</title>
+    <link rel="stylesheet" href="./styles.css?v=20260423-display-modes-11">
+</head>
+<body>
+  <div class="page-shell">
+    <header class="hero">
+      <div class="hero__copy">
+        <p class="hero__eyebrow">High Voltage Technology Intelligent Interactive Platform</p>
+        <h1>高电压技术智能交互教/学平台</h1>
+      </div>
+      <div class="hero__side">
+        <div class="hero__actions">
+          <button id="focusModeBtn" class="mode-btn is-active" type="button">默认模式</button>
+          <button id="overviewModeBtn" class="mode-btn" type="button">全局显示</button>
+          <button id="ringModeBtn" class="mode-btn" type="button">环形模式</button>
+          <button id="aiAssistantBtn" class="ghost-btn" type="button">AI答疑</button>
+          <button id="approvalPageBtn" class="ghost-btn" type="button" hidden>账号审核</button>
+          <button id="reviewPageBtn" class="ghost-btn" type="button" hidden>批阅管理</button>
+          <button id="analyticsPageBtn" class="ghost-btn" type="button" hidden>学情分析</button>
+          <button id="loginBtn" class="ghost-btn" type="button">登录</button>
+          <button id="registerBtn" class="ghost-btn" type="button">注册</button>
+          <button id="logoutBtn" class="ghost-btn" type="button" hidden>退出登录</button>
+        </div>
+        <div id="userStatus" class="user-status" hidden></div>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="workspace-main">
+        <section class="graph-card">
+          <div class="graph-toolbar">
+            <div class="graph-toolbar__block">
+              <strong>图谱说明</strong>
+              <span>知识图谱同时显示层级关系、前置知识点、后置知识点与关联知识点。点击节点可查看文档、虚拟实验、实验心得与教学信息；选中节点后，相关知识点会突出显示，其余知识点会适度变淡。</span>
+            </div>
+            <div class="legend legend--stacked">
+              <div class="legend__row">
+                <span class="legend__item"><i class="swatch swatch--l1"></i>一级知识点</span>
+                <span class="legend__item"><i class="swatch swatch--l2"></i>二级知识点</span>
+                <span class="legend__item"><i class="swatch swatch--l3"></i>三级知识点</span>
+              </div>
+              <div class="legend__row">
+                <span class="legend__item"><i class="legend-badge legend-badge--ppt">P</i>课程资源</span>
+                <span class="legend__item"><i class="legend-badge legend-badge--sim">V</i>虚拟仿真</span>
+                <span class="legend__item"><i class="legend-badge legend-badge--test">T</i>测试</span>
+                <span class="legend__item"><i class="legend-badge legend-badge--assignment">Z</i>课程作业</span>
+                <span class="legend__item"><i class="legend-badge legend-badge--ideology">S</i>课程思政</span>
+                <span class="legend__item"><i class="legend-badge legend-badge--frontier">Q</i>学科前沿</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="graph-stage">
+            <div id="graphViewport" class="graph-stage__viewport">
+              <svg id="graphSvg" viewBox="0 0 1600 1080" role="img" aria-label="高电压技术课程知识图谱"></svg>
+            </div>
+            <div class="graph-relation-controls" aria-label="关系显示筛选">
+              <span class="graph-relation-controls__label">关系显示</span>
+              <button class="graph-filter-btn is-active" type="button" data-relation-toggle="all">
+                <span class="graph-filter-btn__text">全部</span>
+              </button>
+              <button class="graph-filter-btn is-active" type="button" data-relation-toggle="hierarchy">
+                <span class="graph-filter-btn__text">子级</span>
+                <span class="graph-filter-btn__line graph-filter-btn__line--hierarchy" aria-hidden="true"></span>
+              </button>
+              <button class="graph-filter-btn is-active" type="button" data-relation-toggle="sequence">
+                <span class="graph-filter-btn__text">后置</span>
+                <span class="graph-filter-btn__line graph-filter-btn__line--sequence" aria-hidden="true"></span>
+              </button>
+              <button class="graph-filter-btn is-active" type="button" data-relation-toggle="related">
+                <span class="graph-filter-btn__text">关联</span>
+                <span class="graph-filter-btn__line graph-filter-btn__line--related" aria-hidden="true"></span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+      </section>
+
+      <aside class="info-panel">
+        <section class="panel-card">
+          <p class="panel-card__eyebrow">选中知识点</p>
+          <div id="detailPanel" class="detail-panel"></div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <div id="authModal" class="modal-shell" hidden>
+    <div class="modal-backdrop" data-close-modal="auth"></div>
+    <section class="modal-card">
+      <div class="modal-head">
+        <div>
+          <p class="panel-card__eyebrow">账号入口</p>
+          <h2 class="modal-title">登录 / 注册</h2>
+        </div>
+        <button class="modal-close" type="button" data-close-modal="auth">×</button>
+      </div>
+
+      <div class="tab-row">
+        <button id="authTabLogin" class="tab-btn is-active" type="button">登录</button>
+        <button id="authTabRegister" class="tab-btn" type="button">注册</button>
+      </div>
+
+      <form id="loginForm" class="auth-form">
+        <div class="form-grid">
+          <label class="field">
+            <span>角色</span>
+            <select name="role">
+              <option value="admin">管理员</option>
+              <option value="teacher">教师</option>
+              <option value="student" selected>学生</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>用户名</span>
+            <input name="username" type="text" required placeholder="请输入用户名">
+          </label>
+          <label class="field">
+            <span>密码</span>
+            <input name="password" type="password" required placeholder="请输入密码">
+          </label>
+        </div>
+        <div class="row-actions">
+          <button id="forgotPasswordBtn" class="ghost-btn" type="button">忘记密码</button>
+        </div>
+        <button class="primary-btn" type="submit">登录</button>
+      </form>
+
+      <form id="registerForm" class="auth-form" hidden>
+        <div class="form-grid">
+          <label class="field">
+            <span>角色</span>
+            <select id="registerRole" name="role">
+              <option value="teacher">教师</option>
+              <option value="student" selected>学生</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>用户名</span>
+            <input name="username" type="text" required placeholder="请设置用户名">
+          </label>
+          <label class="field">
+            <span>密码</span>
+            <input name="password" type="password" required placeholder="请设置密码">
+          </label>
+          <label class="field">
+            <span>姓名</span>
+            <input name="name" type="text" required placeholder="请输入姓名">
+          </label>
+          <label class="field">
+            <span>邮箱</span>
+            <input name="email" type="email" required placeholder="请输入注册邮箱">
+          </label>
+          <label class="field student-only">
+            <span>班级</span>
+            <select id="registerClassSelect" name="classNameSelect">
+              <option value="实验班">实验班</option>
+              <option value="本研班">本研班</option>
+              <option value="1班">1班</option>
+              <option value="2班">2班</option>
+              <option value="3班">3班</option>
+              <option value="4班">4班</option>
+              <option value="5班">5班</option>
+              <option value="6班">6班</option>
+              <option value="7班">7班</option>
+              <option value="8班">8班</option>
+              <option value="9班">9班</option>
+              <option value="10班">10班</option>
+              <option value="其他">其他</option>
+            </select>
+            <input id="registerClassOther" name="classNameOther" type="text" placeholder="请输入班级名称" hidden>
+          </label>
+          <label class="field student-only">
+            <span>学号</span>
+            <input name="studentId" type="text" placeholder="请输入学号">
+          </label>
+        </div>
+        <button class="primary-btn" type="submit">注册并登录</button>
+      </form>
+
+      <div id="authMessage" class="inline-message"></div>
+    </section>
+  </div>
+
+  <div id="forgotPasswordModal" class="modal-shell" hidden>
+    <div class="modal-backdrop" data-close-modal="forgot-password"></div>
+    <section class="modal-card">
+      <div class="modal-head">
+        <div>
+          <p class="panel-card__eyebrow">密码找回</p>
+          <h2 class="modal-title">忘记密码</h2>
+        </div>
+        <button class="modal-close" type="button" data-close-modal="forgot-password">×</button>
+      </div>
+      <form id="forgotPasswordForm" class="auth-form">
+        <div class="form-grid">
+          <label class="field">
+            <span>角色</span>
+            <select name="role">
+              <option value="admin">管理员</option>
+              <option value="teacher">教师</option>
+              <option value="student">学生</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>用户名</span>
+            <input name="username" type="text" required placeholder="请输入用户名">
+          </label>
+          <label class="field">
+            <span>注册邮箱</span>
+            <input name="email" type="email" required placeholder="请输入注册邮箱">
+          </label>
+          <label class="field">
+            <span>验证码</span>
+            <div class="field-inline">
+              <input name="code" type="text" required placeholder="请输入验证码">
+              <button id="sendResetCodeBtn" class="ghost-btn" type="button">发送验证码</button>
+            </div>
+          </label>
+          <label class="field">
+            <span>新密码</span>
+            <input name="newPassword" type="password" required placeholder="请输入新密码">
+          </label>
+        </div>
+        <button class="primary-btn" type="submit">验证并修改密码</button>
+      </form>
+      <div id="forgotPasswordMessage" class="inline-message"></div>
+    </section>
+  </div>
+
+  <div id="aiModal" class="modal-shell" hidden>
+    <div class="modal-backdrop" data-close-modal="ai"></div>
+    <section class="modal-card modal-card--wide modal-card--ai">
+      <div class="modal-head">
+        <div>
+          <p class="panel-card__eyebrow">人工智能答疑</p>
+          <h2 class="modal-title">课程 AI 助教</h2>
+        </div>
+        <button class="modal-close" type="button" data-close-modal="ai">×</button>
+      </div>
+
+      <div class="ai-grid">
+        <div class="ai-settings">
+          <h3>模型接口设置</h3>
+          <label class="field">
+            <span>接口地址</span>
+            <input id="aiBaseUrl" type="text" placeholder="请填写兼容 OpenAI Chat Completions 的接口地址或基础地址">
+          </label>
+          <label class="field">
+            <span>模型名称</span>
+            <input id="aiModel" type="text" placeholder="如：qwen-plus、glm-4.5、moonshot-v1-8k、ep-xxxxxx">
+          </label>
+          <label class="field">
+            <span>API Key</span>
+            <input id="aiApiKey" type="password" placeholder="请输入 API Key">
+          </label>
+          <button id="saveAiConfigBtn" class="primary-btn" type="button">保存接口设置</button>
+          <p id="aiConfigHint" class="field-hint">该设置仅管理员和已审核教师可见、可修改；接口地址会按填写内容原样保存。</p>
+        </div>
+
+        <div class="ai-chat">
+          <div class="ai-chat__toolbar">
+            <label class="field ai-mode-field">
+              <span>答疑模式</span>
+              <select id="aiModeSelect">
+                <option value="fast">极速模式</option>
+                <option value="standard">标准模式</option>
+              </select>
+            </label>
+            <p id="aiModeHint" class="field-hint ai-mode-hint">极速模式会压缩上下文并缩短回答，优先提升首字返回速度。</p>
+          </div>
+          <div id="aiChatLog" class="ai-chat__log"></div>
+          <div class="ai-chat__composer">
+            <textarea id="aiQuestionInput" rows="4" placeholder="请输入关于当前知识点、实验过程或课程内容的问题"></textarea>
+              <div class="ai-chat__actions">
+                <button id="injectNodePromptBtn" class="ghost-btn" type="button">带入当前知识点</button>
+                <button id="resetAiChatBtn" class="ghost-btn" type="button">重置对话</button>
+                <button id="sendAiQuestionBtn" class="primary-btn" type="button">发送</button>
+              </div>
+          </div>
+        </div>
+      </div>
+      <div id="aiMessage" class="inline-message"></div>
+    </section>
+  </div>
+
+  <div id="approvalModal" class="modal-shell" hidden>
+    <div class="modal-backdrop" data-close-modal="approval"></div>
+    <section class="modal-card modal-card--wide">
+      <div class="modal-head">
+        <div>
+          <p class="panel-card__eyebrow">管理端</p>
+          <h2 class="modal-title">账号审核</h2>
+        </div>
+        <button class="modal-close" type="button" data-close-modal="approval">×</button>
+      </div>
+      <div id="approvalPageContent" class="standalone-page"></div>
+    </section>
+  </div>
+
+  <div id="analyticsModal" class="modal-shell" hidden>
+    <div class="modal-backdrop" data-close-modal="analytics"></div>
+    <section class="modal-card modal-card--wide">
+      <div class="modal-head">
+        <div>
+          <p class="panel-card__eyebrow">教学诊断</p>
+          <h2 class="modal-title">学情分析</h2>
+        </div>
+        <button class="modal-close" type="button" data-close-modal="analytics">×</button>
+      </div>
+      <div id="analyticsPageContent" class="standalone-page"></div>
+    </section>
+  </div>
+
+  <div id="reviewModal" class="modal-shell" hidden>
+    <div class="modal-backdrop" data-close-modal="review"></div>
+    <section class="modal-card modal-card--wide">
+      <div class="modal-head">
+        <div>
+          <p class="panel-card__eyebrow">教学批阅</p>
+          <h2 class="modal-title">批阅管理</h2>
+        </div>
+        <button class="modal-close" type="button" data-close-modal="review">×</button>
+      </div>
+      <div id="reviewPageContent" class="standalone-page"></div>
+    </section>
+  </div>
+
+    <script src="./knowledge-data.js?v=20260423-display-modes-11"></script>
+    <script src="./pdf-lib.min.js?v=20260424-review-export-1"></script>
+    <script src="./platform-app.js?v=20260423-display-modes-11"></script>
+  <script src="./approval-overrides.js?v=20260424-review-export-1"></script>
+</body>
+</html>

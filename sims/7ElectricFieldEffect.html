@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>气体放电仿真 - 动态阈值与全尺寸电极版</title>
+    <style>
+        body { font-family: 'Segoe UI', system-ui, sans-serif; background-color: #f0f2f5; margin: 0; padding: 20px; display: flex; justify-content: center; gap: 20px; }
+        #sim-container { background-color: #000; box-shadow: 0 10px 40px rgba(0,0,0,0.4); border-radius: 12px; border: 2px solid #333; overflow: hidden; }
+        canvas { display: block; }
+        #controls { background-color: #fff; padding: 25px; border-radius: 12px; width: 340px; display: flex; flex-direction: column; gap: 18px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); border: 1px solid #ddd; }
+        h2 { margin: 0; font-size: 1.2rem; color: #1a73e8; border-left: 5px solid #1a73e8; padding-left: 12px; }
+        .control-group { display: flex; flex-direction: column; gap: 6px; }
+        .control-group label { font-size: 0.85rem; color: #444; font-weight: 600; display: flex; justify-content: space-between; }
+        input[type="range"] { width: 100%; cursor: pointer; accent-color: #1a73e8; }
+        .btn-group { display: flex; gap: 10px; margin-top: 10px; }
+        button { flex: 1; padding: 12px; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; color: white; transition: all 0.2s; }
+        #btn-start { background-color: #34a853; }
+        #btn-pause { background-color: #fbbc05; color: #333; }
+        #btn-reset { background-color: #ea4335; }
+        button:hover { filter: brightness(0.9); transform: translateY(-1px); }
+        #stats { background-color: #f1f3f4; padding: 15px; border-radius: 8px; font-size: 0.9rem; line-height: 2; border: 1px solid #e0e0e0; }
+        .stat-val { font-weight: 800; color: #1a73e8; float: right; font-family: 'Consolas', monospace; }
+        .emax-box { border-top: 1px solid #dcdcdc; margin-top: 8px; padding-top: 8px; color: #d93025; }
+    </style>
+    <link rel="stylesheet" href="./sim-overlay.css">
+</head>
+<body>
+
+<div id="sim-container">
+    <canvas id="simCanvas" width="800" height="800"></canvas>
+</div>
+
+<div id="controls">
+    <h2>物理实验参数</h2>
+    <div class="control-group">
+        <label>电极直径 (cm): <span id="val-diameter">2.00</span></label>
+        <input type="range" id="in-diameter" min="0.01" max="100" step="0.01" value="2.0">
+    </div>
+    <div class="control-group">
+        <label>外施电压 (kV): <span id="val-voltage">40</span></label>
+        <input type="range" id="in-voltage" min="10" max="400" step="1" value="40">
+    </div>
+    <div class="control-group">
+        <label>碰撞参数 A: <span id="val-paramA">300</span></label>
+        <input type="range" id="in-paramA" min="10" max="1500" step="10" value="300">
+    </div>
+    <div class="control-group">
+        <label>维持电子数 M: <span id="val-initialM">100</span></label>
+        <input type="range" id="in-initialM" min="10" max="500" step="10" value="100">
+    </div>
+
+    <div class="btn-group">
+        <button id="btn-start">启动仿真</button>
+        <button id="btn-pause">暂停</button>
+        <button id="btn-reset">重置</button>
+    </div>
+
+    <h2>实时物理反馈</h2>
+    <div id="stats">
+        <div>气体分子 (4px Gray): <span id="stat-gas" class="stat-val">10000</span></div>
+        <div>自由电子 (Cyan): <span id="stat-electrons" class="stat-val">0</span></div>
+        <div>正离子 (4px Red): <span id="stat-ions" class="stat-val">0</span></div>
+        <div class="emax-box">峰值电场 E_max: <span id="stat-emax" class="stat-val">0</span></div>
+    </div>
+</div>
+
+<script src="./sim-overlays.js"></script>
+<script>
+    const canvas = document.getElementById('simCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    const ui = {
+        diameter: document.getElementById('in-diameter'),
+        voltage: document.getElementById('in-voltage'),
+        paramA: document.getElementById('in-paramA'),
+        initialM: document.getElementById('in-initialM'),
+        valDiameter: document.getElementById('val-diameter'),
+        valVoltage: document.getElementById('val-voltage'),
+        valParamA: document.getElementById('val-paramA'),
+        valInitialM: document.getElementById('val-initialM'),
+        statGas: document.getElementById('stat-gas'),
+        statElectrons: document.getElementById('stat-electrons'),
+        statIons: document.getElementById('stat-ions'),
+        statEmax: document.getElementById('stat-emax')
+    };
+
+    const PHYS = {
+        W: 800, H: 800,
+        GRID: 100, 
+        TOP_Y: 300, 
+        BTM_Y: 500,
+        CM_TO_PX: 100,
+        MU_E: 8.5e-7,
+        GAS_COUNT: 10000
+    };
+
+    let isRunning = false;
+    let electrons = [];
+    let ions = [];
+    let gases = [];
+    let field = { Ex: null, Ey: null, Mag: null, maxE: 0 };
+    let heatmapCanvas = document.createElement('canvas');
+    heatmapCanvas.width = 800; heatmapCanvas.height = 800;
+
+    // --- 高精度 SOR 对称求解器 ---
+    function solveField() {
+        const grid = PHYS.GRID;
+        const cell = 800 / grid;
+        const r = (parseFloat(ui.diameter.value) * PHYS.CM_TO_PX) / 2;
+        const vol = parseFloat(ui.voltage.value) * 1000;
+        const cx = 400;
+        const omega = 1.85; 
+
+        let phi = Array.from({length: grid}, () => new Float32Array(grid));
+        let isFixed = Array.from({length: grid}, () => new Uint8Array(grid));
+
+        for(let i=0; i<grid; i++) {
+            for(let j=0; j<grid; j++) {
+                let px = i * cell, py = j * cell;
+                // 亚像素逻辑：确保极细或极大电极都能被锁定
+                let inTopRect = (py <= PHYS.TOP_Y - r && Math.abs(px - cx) <= Math.max(r, cell/2));
+                let inTopCap = (Math.pow(px-cx, 2) + Math.pow(py-(PHYS.TOP_Y-r), 2) <= r*r && py > PHYS.TOP_Y - r);
+                if (inTopRect || inTopCap) { phi[i][j] = vol; isFixed[i][j] = 1; }
+                
+                let inBtmRect = (py >= PHYS.BTM_Y + r && Math.abs(px - cx) <= Math.max(r, cell/2));
+                let inBtmCap = (Math.pow(px-cx, 2) + Math.pow(py-(PHYS.BTM_Y+r), 2) <= r*r && py < PHYS.BTM_Y + r);
+                if (inBtmRect || inBtmCap) { phi[i][j] = 0; isFixed[i][j] = 1; }
+            }
+        }
+
+        // 1200次迭代保证高精度对称
+        for(let k=0; k<1200; k++) {
+            for(let i=1; i<grid-1; i++) {
+                for(let j=1; j<grid-1; j++) {
+                    if (isFixed[i][j]) continue;
+                    let target = 0.25 * (phi[i+1][j] + phi[i-1][j] + phi[i][j+1] + phi[i][j-1]);
+                    phi[i][j] += omega * (target - phi[i][j]); 
+                }
+            }
+            // 纽曼边界
+            for(let i=0; i<grid; i++) { phi[i][0] = phi[i][1]; phi[i][grid-1] = phi[i][grid-2]; }
+            for(let j=0; j<grid; j++) { phi[0][j] = phi[1][j]; phi[grid-1][j] = phi[grid-2][j]; }
+        }
+
+        let Ex = Array.from({length: grid}, () => new Float32Array(grid));
+        let Ey = Array.from({length: grid}, () => new Float32Array(grid));
+        let Mag = Array.from({length: grid}, () => new Float32Array(grid));
+        let maxE = 0;
+        const mPerPx = 0.01 / PHYS.CM_TO_PX; 
+
+        for(let i=1; i<grid-1; i++) {
+            for(let j=1; j<grid-1; j++) {
+                Ex[i][j] = -(phi[i+1][j] - phi[i-1][j]) / (2 * cell * mPerPx);
+                Ey[i][j] = -(phi[i][j+1] - phi[i][j-1]) / (2 * cell * mPerPx);
+                Mag[i][j] = Math.sqrt(Ex[i][j]**2 + Ey[i][j]**2);
+                if (Mag[i][j] > maxE) maxE = Mag[i][j];
+            }
+        }
+        field = { Ex, Ey, Mag, maxE };
+        ui.statEmax.innerText = (maxE/1e6).toFixed(2) + " MV/m";
+        drawHeatmap();
+    }
+
+    function drawHeatmap() {
+        const hCtx = heatmapCanvas.getContext('2d');
+        const img = hCtx.createImageData(800, 800);
+        const cell = 800 / PHYS.GRID;
+        for(let y=0; y<800; y++) {
+            for(let x=0; x<800; x++) {
+                let gx = x / cell, gy = y / cell;
+                let i = Math.floor(gx), j = Math.floor(gy);
+                let u = gx - i, v = gy - j;
+                const getM = (idx_i, idx_j) => (field.Mag[idx_i] && field.Mag[idx_i][idx_j]) || 0;
+                let m = (1-u)*(1-v)*getM(i,j) + u*(1-v)*getM(i+1,j) + (1-u)*v*getM(i,j+1) + u*v*getM(i+1,j+1);
+                let ratio = Math.pow(Math.min(m / (field.maxE * 0.92 + 1), 1), 0.7); 
+                let idx = (y * 800 + x) * 4;
+                img.data[idx] = ratio * 255;           
+                img.data[idx+1] = (1 - Math.abs(ratio - 0.5) * 2) * 50; 
+                img.data[idx+2] = (1 - ratio) * 80;   
+                img.data[idx+3] = 40 + ratio * 95;    
+            }
+        }
+        hCtx.putImageData(img, 0, 0);
+    }
+
+    function getE(x, y) {
+        const cell = 800 / PHYS.GRID;
+        let gx = x / cell, gy = y / cell;
+        let i = Math.floor(gx), j = Math.floor(gy);
+        if (i < 1 || i >= PHYS.GRID-1 || j < 1 || j >= PHYS.GRID-1) return [0,0,0];
+        let u = gx - i, v = gy - j;
+        const interp = (arr) => (1-u)*(1-v)*arr[i][j] + u*(1-v)*arr[i+1][j] + (1-u)*v*arr[i][j+1] + u*v*arr[i+1][j+1];
+        return [interp(field.Ex), interp(field.Ey), interp(field.Mag)];
+    }
+
+    class Particle { constructor(x, y) { this.x = x; this.y = y; } }
+
+    function reset() {
+        solveField();
+        electrons = []; ions = [];
+        gases = Array.from({length: PHYS.GAS_COUNT}, () => new Particle(Math.random()*800, Math.random()*800));
+        maintainElectrons();
+        render();
+    }
+
+    // --- 集中繁衍机制 (Targeted Seeding) ---
+    function maintainElectrons() {
+        const M = parseInt(ui.initialM.value);
+        while(electrons.length < M) {
+            let px, py;
+            // 80% 的概率将维持电子集中生成在电极间隙的核心通道内
+            if (Math.random() < 0.8) {
+                px = 400 + (Math.random() - 0.5) * 150; // X: 325~475 之间
+                py = 300 + Math.random() * 200;         // Y: 300~500 之间 (极间)
+            } else {
+                // 20% 概率维持全局背景游离电子
+                px = Math.random() * 800;
+                py = Math.random() * 800;
+            }
+            electrons.push(new Particle(px, py));
+        }
+    }
+
+    function update() {
+        const A = parseFloat(ui.paramA.value);
+        const r = (parseFloat(ui.diameter.value) * PHYS.CM_TO_PX) / 2;
+        const cx = 400;
+
+        let bE = [], bI = [];
+        for (let i = electrons.length - 1; i >= 0; i--) {
+            let p = electrons[i];
+            let [ex, ey, emag] = getE(p.x, p.y);
+            
+            // 计算自然漂移量
+            let dx = -ex * PHYS.MU_E;
+            let dy = -ey * PHYS.MU_E;
+            
+            // --- 引入饱和漂移速度 ---
+            // 防止在极强场下电子1帧就飞过屏幕，限制单帧最大像素步长为 10
+            let speed = Math.sqrt(dx*dx + dy*dy);
+            if (speed > 10) {
+                dx = (dx / speed) * 10;
+                dy = (dy / speed) * 10;
+            }
+
+            // 微调横向扩散，防止电极间的电子过度飘散
+            p.x += dx + (Math.random()-0.5) * 2.5;
+            p.y += dy + (Math.random()-0.5) * 2.5;
+
+            // 碰撞电离触发设定：电场必须 > 3MV/m (3e6 V/m)
+            if (emag > 3e6) { 
+                let prob = A * Math.exp(-2.5e7 / emag);
+                if (Math.random() < prob * 0.3) {
+                    bE.push(new Particle(p.x, p.y));
+                    bI.push(new Particle(p.x, p.y));
+                }
+            }
+            
+            const topCy = PHYS.TOP_Y - r;
+            let hit = (p.y <= topCy && Math.abs(p.x-cx) <= r) || (Math.pow(p.x-cx,2)+Math.pow(p.y-topCy,2) < r*r);
+            if (hit || p.x < 0 || p.x > 800 || p.y < 0) electrons.splice(i, 1);
+        }
+        electrons.push(...bE);
+
+        for (let i = ions.length - 1; i >= 0; i--) {
+            let p = ions[i];
+            let [ex, ey, emag] = getE(p.x, p.y);
+            
+            let idx = ex * (PHYS.MU_E/16);
+            let idy = ey * (PHYS.MU_E/16);
+            // 正离子同样限制最高速度
+            let ispeed = Math.sqrt(idx*idx + idy*idy);
+            if(ispeed > 2) {
+                idx = (idx/ispeed)*2;
+                idy = (idy/ispeed)*2;
+            }
+
+            p.x += idx; 
+            p.y += idy;
+            
+            const btmCy = PHYS.BTM_Y + r;
+            let hit = (p.y >= btmCy && Math.abs(p.x-cx) <= r) || (Math.pow(p.x-cx,2)+Math.pow(p.y-btmCy,2) < r*r);
+            if (hit || p.y > 800) ions.splice(i, 1);
+        }
+        ions.push(...bI);
+        maintainElectrons();
+        if(electrons.length > 20000) electrons = electrons.slice(0, 10000);
+    }
+
+    function render() {
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, 800, 800);
+        ctx.drawImage(heatmapCanvas, 0, 0);
+
+        // 气体分子 - 4px
+        ctx.fillStyle = "rgba(140, 140, 140, 0.5)";
+        gases.forEach(g => ctx.fillRect(g.x-2, g.y-2, 4, 4));
+
+        // 自由电子
+        ctx.fillStyle = "#00ffff"; 
+        electrons.forEach(e => ctx.fillRect(e.x, e.y, 1.8, 1.8));
+        
+        // 正离子 - 4px 红色
+        ctx.fillStyle = "#ff0000";
+        ions.forEach(ion => ctx.fillRect(ion.x - 2, ion.y - 2, 4, 4));
+
+        const r = (parseFloat(ui.diameter.value) * PHYS.CM_TO_PX) / 2;
+        const cx = 400;
+        ctx.fillStyle = "#111";
+        // 阳极渲染
+        ctx.beginPath();
+        ctx.rect(cx - r, 0, Math.max(r*2, 1), PHYS.TOP_Y - r);
+        ctx.arc(cx, PHYS.TOP_Y - r, r, 0, Math.PI);
+        ctx.fill();
+        // 阴极渲染
+        ctx.beginPath();
+        ctx.rect(cx - r, PHYS.BTM_Y + r, Math.max(r*2, 1), 800);
+        ctx.arc(cx, PHYS.BTM_Y + r, r, Math.PI, Math.PI * 2);
+        ctx.fill();
+
+        ui.statElectrons.innerText = electrons.length;
+        ui.statIons.innerText = ions.length;
+        ui.statGas.innerText = gases.length;
+    }
+
+    function loop() {
+        if (!isRunning) return;
+        update();
+        render();
+        requestAnimationFrame(loop);
+    }
+
+    ['diameter', 'voltage', 'paramA', 'initialM'].forEach(id => {
+        ui[id].oninput = () => {
+            if(id === 'diameter') ui.valDiameter.innerText = parseFloat(ui[id].value).toFixed(2);
+            else ui['val' + id.charAt(0).toUpperCase() + id.slice(1)].innerText = ui[id].value;
+            solveField();
+            if(!isRunning) render();
+        };
+    });
+
+    document.getElementById('btn-start').onclick = () => { if(!isRunning){ isRunning = true; loop(); } };
+    document.getElementById('btn-pause').onclick = () => { isRunning = false; };
+    document.getElementById('btn-reset').onclick = () => { isRunning = false; reset(); };
+
+    reset();
+</script>
+</body>
+</html>

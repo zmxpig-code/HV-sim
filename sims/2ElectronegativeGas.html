@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>气体电负性与碰撞电离电子崩仿真 (恒定分子数)</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f5f6fa;
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+        }
+        .canvas-container {
+            position: relative;
+            background-color: #ffffff;
+            border: 2px solid #2c3e50;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+        }
+        canvas {
+            display: block;
+        }
+        .controls {
+            width: 320px;
+            background: #ffffff;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        h2 {
+            margin: 0 0 10px 0;
+            font-size: 20px;
+            color: #2c3e50;
+            text-align: center;
+            border-bottom: 2px solid #ecf0f1;
+            padding-bottom: 10px;
+        }
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+        .control-group label {
+            font-size: 14px;
+            font-weight: bold;
+            color: #34495e;
+            display: flex;
+            justify-content: space-between;
+        }
+        input[type="range"] {
+            width: 100%;
+            cursor: pointer;
+        }
+        .btn-group {
+            display: flex;
+            gap: 10px;
+            margin-top: 10px;
+        }
+        button {
+            flex: 1;
+            padding: 10px;
+            border: none;
+            border-radius: 5px;
+            font-size: 14px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.2s;
+            color: white;
+        }
+        #btn-start { background-color: #2ecc71; }
+        #btn-start:hover { background-color: #27ae60; }
+        #btn-pause { background-color: #e67e22; }
+        #btn-pause:hover { background-color: #d35400; }
+        #btn-reset { background-color: #e74c3c; }
+        #btn-reset:hover { background-color: #c0392b; }
+        
+        .stats {
+            margin-top: 15px;
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 6px;
+            border: 1px solid #dee2e6;
+        }
+        .stat-item {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 8px;
+            font-size: 14px;
+            font-weight: 500;
+        }
+        .stat-color {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            margin-right: 8px;
+            vertical-align: middle;
+        }
+        .electrodes-label {
+            position: absolute;
+            left: 10px;
+            font-weight: bold;
+            color: #7f8c8d;
+            font-size: 18px;
+            pointer-events: none;
+        }
+        #anode-label { top: 10px; }
+        #cathode-label { bottom: 10px; }
+    </style>
+    <link rel="stylesheet" href="./sim-overlay.css">
+</head>
+<body>
+
+    <div class="canvas-container">
+        <div id="anode-label" class="electrodes-label">阳极 (Anode) +</div>
+        <div id="cathode-label" class="electrodes-label">阴极 (Cathode) -</div>
+        <canvas id="simCanvas" width="800" height="800"></canvas>
+    </div>
+
+    <div class="controls">
+        <h2>参数设置与统计</h2>
+        
+        <div class="control-group">
+            <label>
+                碰撞电离概率 
+                <span id="val-ion">0.020</span>
+            </label>
+            <input type="range" id="param-ion" min="0" max="0.1" step="0.001" value="0.02">
+        </div>
+
+        <div class="control-group">
+            <label>
+                附着概率 (生成负离子)
+                <span id="val-att">0.005</span>
+            </label>
+            <input type="range" id="param-att" min="0" max="0.05" step="0.001" value="0.005">
+        </div>
+
+        <div class="control-group">
+            <label>
+                电子热运动随机扰动
+                <span id="val-pert">1.5</span>
+            </label>
+            <input type="range" id="param-pert" min="0" max="5" step="0.1" value="1.5">
+        </div>
+
+        <div class="btn-group">
+            <button id="btn-start">开始</button>
+            <button id="btn-pause">暂停</button>
+            <button id="btn-reset">重置</button>
+        </div>
+
+        <div class="stats">
+            <div class="stat-item">
+                <span><span class="stat-color" style="background: #cccccc;"></span>气体分子 (恒定):</span>
+                <span id="stat-gas">10000</span>
+            </div>
+            <div class="stat-item">
+                <span><span class="stat-color" style="background: #0000FF;"></span>电子:</span>
+                <span id="stat-elec">1</span>
+            </div>
+            <div class="stat-item">
+                <span><span class="stat-color" style="background: #FF0000;"></span>正离子:</span>
+                <span id="stat-pos">0</span>
+            </div>
+            <div class="stat-item">
+                <span><span class="stat-color" style="background: #006400;"></span>负离子:</span>
+                <span id="stat-neg">0</span>
+            </div>
+        </div>
+        <div style="font-size: 12px; color: #7f8c8d; margin-top: 10px;">
+            注：采用空间哈希及实时拒绝采样技术。气体分子被消耗后，将立即在区域内随机安全位置“重生”，确保总量守恒。
+        </div>
+    </div>
+
+<script src="./sim-overlays.js"></script>
+<script>
+        // === 常量与系统配置 ===
+        const canvas = document.getElementById('simCanvas');
+        const ctx = canvas.getContext('2d', { alpha: false }); 
+        const WIDTH = canvas.width;
+        const HEIGHT = canvas.height;
+        const TARGET_GAS_COUNT = 10000;
+
+        const R_GAS = 3.0;      
+        const R_ION = 3.0;      
+        const R_ELEC = 1.5;     
+        
+        const COLOR_BG = '#FFFFFF';
+        const COLOR_GAS = '#D3D3D3'; 
+        const COLOR_POS = '#FF0000'; 
+        const COLOR_NEG = '#006400'; 
+        const COLOR_ELEC = '#0000FF'; 
+
+        const V_ELEC = 4.0;       
+        const V_ION = V_ELEC / 10;
+
+        const GRID_ROWS = 100;
+        const GRID_COLS = 100;
+        const CELL_SIZE = 8;
+        let spatialGrid = []; 
+
+        let molecules = [];
+        let electrons = [];
+        let posIons = [];
+        let negIons = [];
+        
+        let p_ionize = 0.02;
+        let p_attach = 0.005;
+        let perturbation = 1.5;
+        
+        let isRunning = false;
+        let animationId;
+        let frameCount = 0;
+
+        // === 核心逻辑与初始化 ===
+
+        function initSimulation() {
+            molecules = [];
+            electrons = [];
+            posIons = [];
+            negIons = [];
+            
+            spatialGrid = new Array(GRID_ROWS).fill(null).map(() => 
+                new Array(GRID_COLS).fill(null).map(() => [])
+            );
+
+            generateRandomGasMolecules();
+
+            electrons.push({ x: WIDTH / 2, y: HEIGHT - 10, dead: false });
+
+            updateStats();
+            drawFrame();
+        }
+
+        // 初始化生成 10000 个不重叠气体分子
+        function generateRandomGasMolecules() {
+            let count = 0;
+            let minDistSq = (R_GAS * 2.05) * (R_GAS * 2.05);
+
+            while (count < TARGET_GAS_COUNT) {
+                let rx = Math.random() * WIDTH;
+                let ry = Math.random() * HEIGHT;
+                
+                if (rx < R_GAS || rx > WIDTH - R_GAS || ry < R_GAS || ry > HEIGHT - R_GAS) continue;
+
+                let c = Math.floor(rx / CELL_SIZE);
+                let r = Math.floor(ry / CELL_SIZE);
+                let overlap = false;
+
+                for (let dr = -1; dr <= 1; dr++) {
+                    for (let dc = -1; dc <= 1; dc++) {
+                        let nr = r + dr;
+                        let nc = c + dc;
+                        if (nr >= 0 && nr < GRID_ROWS && nc >= 0 && nc < GRID_COLS) {
+                            let cellMols = spatialGrid[nr][nc];
+                            for (let i = 0; i < cellMols.length; i++) {
+                                let m = cellMols[i];
+                                let dx = rx - m.x;
+                                let dy = ry - m.y;
+                                if (dx * dx + dy * dy < minDistSq) {
+                                    overlap = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (overlap) break;
+                    }
+                    if (overlap) break;
+                }
+
+                if (!overlap) {
+                    let newMol = { x: rx, y: ry, active: true };
+                    molecules.push(newMol);
+                    spatialGrid[r][c].push(newMol);
+                    count++;
+                }
+            }
+        }
+
+        // ★ 核心新功能：气体分子重生补充机制
+        // 将被消耗的分子重新随机放置，保持总量不变
+        function respawnGasMolecule(mol) {
+            // 1. 从原空间网格中移除
+            let oldR = Math.floor(mol.y / CELL_SIZE);
+            let oldC = Math.floor(mol.x / CELL_SIZE);
+            if (oldR >= 0 && oldR < GRID_ROWS && oldC >= 0 && oldC < GRID_COLS) {
+                let cell = spatialGrid[oldR][oldC];
+                let idx = cell.indexOf(mol);
+                if (idx > -1) cell.splice(idx, 1);
+            }
+
+            // 2. 寻找新位置（拒绝采样保证不重叠）
+            let minDistSq = (R_GAS * 2.05) * (R_GAS * 2.05);
+            let found = false;
+            let rx, ry, r, c;
+            
+            while (!found) {
+                rx = Math.random() * WIDTH;
+                ry = Math.random() * HEIGHT;
+                
+                // 边界检测
+                if (rx < R_GAS || rx > WIDTH - R_GAS || ry < R_GAS || ry > HEIGHT - R_GAS) continue;
+
+                c = Math.floor(rx / CELL_SIZE);
+                r = Math.floor(ry / CELL_SIZE);
+                let overlap = false;
+
+                // 碰撞检测
+                for (let dr = -1; dr <= 1; dr++) {
+                    for (let dc = -1; dc <= 1; dc++) {
+                        let nr = r + dr;
+                        let nc = c + dc;
+                        
+                        if (nr >= 0 && nr < GRID_ROWS && nc >= 0 && nc < GRID_COLS) {
+                            let cellMols = spatialGrid[nr][nc];
+                            for (let i = 0; i < cellMols.length; i++) {
+                                let m = cellMols[i];
+                                let dx = rx - m.x;
+                                let dy = ry - m.y;
+                                if (dx * dx + dy * dy < minDistSq) {
+                                    overlap = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (overlap) break;
+                    }
+                    if (overlap) break;
+                }
+
+                if (!overlap) found = true;
+            }
+
+            // 3. 更新分子坐标并加入新网格
+            mol.x = rx;
+            mol.y = ry;
+            mol.active = true;
+            spatialGrid[r][c].push(mol);
+        }
+
+        // === 物理引擎与帧更新 ===
+
+        function updatePhysics() {
+            let newElectrons = [];
+            let r_col_sq = (R_GAS + R_ELEC) * (R_GAS + R_ELEC); 
+
+            for (let i = 0; i < electrons.length; i++) {
+                let e = electrons[i];
+                if (e.dead) continue;
+
+                let vx = (Math.random() - 0.5) * perturbation * 2;
+                let vy = -V_ELEC + (Math.random() - 0.5) * perturbation;
+
+                e.x += vx;
+                e.y += vy;
+
+                if (e.x < R_ELEC) { e.x = R_ELEC; }
+                if (e.x > WIDTH - R_ELEC) { e.x = WIDTH - R_ELEC; }
+                
+                if (e.y <= 0) {
+                    e.dead = true;
+                    continue;
+                }
+
+                // 碰撞检测
+                let centerR = Math.floor(e.y / CELL_SIZE);
+                let centerC = Math.floor(e.x / CELL_SIZE);
+                let collided = false;
+
+                for (let dr = -1; dr <= 1; dr++) {
+                    for (let dc = -1; dc <= 1; dc++) {
+                        let gr = centerR + dr;
+                        let gc = centerC + dc;
+                        
+                        if (gr >= 0 && gr < GRID_ROWS && gc >= 0 && gc < GRID_COLS) {
+                            let cellMols = spatialGrid[gr][gc]; 
+                            for (let k = 0; k < cellMols.length; k++) {
+                                let targetMol = cellMols[k];
+                                let dx = e.x - targetMol.x;
+                                let dy = e.y - targetMol.y;
+                                let distSq = dx*dx + dy*dy;
+
+                                if (distSq < r_col_sq) {
+                                    collided = true;
+                                    let rand = Math.random();
+
+                                    if (rand < p_ionize) {
+                                        // 【电离】：记录旧坐标用于生成离子和散射，随后重生气体分子
+                                        let oldX = targetMol.x;
+                                        let oldY = targetMol.y;
+                                        posIons.push({ x: oldX, y: oldY });
+                                        newElectrons.push({ x: oldX, y: oldY, dead: false });
+                                        elasticScatter(e, {x: oldX, y: oldY}, dx, dy, distSq);
+                                        respawnGasMolecule(targetMol); 
+                                    } 
+                                    else if (rand < p_ionize + p_attach) {
+                                        // 【附着】：记录旧坐标用于生成负离子，随后重生气体分子
+                                        let oldX = targetMol.x;
+                                        let oldY = targetMol.y;
+                                        negIons.push({ x: oldX, y: oldY });
+                                        e.dead = true;
+                                        respawnGasMolecule(targetMol);
+                                    } 
+                                    else {
+                                        // 【弹性碰撞】：仅散射
+                                        elasticScatter(e, targetMol, dx, dy, distSq);
+                                    }
+                                    break; 
+                                }
+                            }
+                        }
+                        if (collided || e.dead) break;
+                    }
+                    if (collided || e.dead) break;
+                }
+            }
+
+            electrons = electrons.filter(e => !e.dead).concat(newElectrons);
+
+            for (let i = posIons.length - 1; i >= 0; i--) {
+                let p = posIons[i];
+                p.y += V_ION; 
+                if (p.y >= HEIGHT) { posIons.splice(i, 1); }
+            }
+
+            for (let i = negIons.length - 1; i >= 0; i--) {
+                let n = negIons[i];
+                n.y -= V_ION; 
+                if (n.y <= 0) { negIons.splice(i, 1); }
+            }
+        }
+
+        // 散射函数
+        function elasticScatter(electron, mol, dx, dy, distSq) {
+            let dist = Math.sqrt(distSq);
+            if (dist === 0) { dx = 1; dy = 0; dist = 1; }
+            let safeDistance = R_GAS + R_ELEC + 0.5;
+            electron.x = mol.x + (dx / dist) * safeDistance;
+            electron.y = mol.y + (dy / dist) * safeDistance;
+        }
+
+        // === 渲染与动画 ===
+
+        function renderBatch(particles, radius, color) {
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            for (let i = 0; i < particles.length; i++) {
+                let p = particles[i];
+                ctx.moveTo(p.x + radius, p.y);
+                ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+            }
+            ctx.fill();
+        }
+
+        function drawFrame() {
+            ctx.fillStyle = COLOR_BG;
+            ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+            ctx.fillStyle = "#ecf0f1";
+            ctx.fillRect(0, 0, WIDTH, 10); 
+            ctx.fillRect(0, HEIGHT-10, WIDTH, 10); 
+
+            renderBatch(molecules, R_GAS, COLOR_GAS);
+            renderBatch(posIons, R_ION, COLOR_POS);
+            renderBatch(negIons, R_ION, COLOR_NEG);
+            renderBatch(electrons, R_ELEC, COLOR_ELEC);
+        }
+
+        function loop() {
+            if (!isRunning) return;
+            
+            updatePhysics();
+            drawFrame();
+            
+            frameCount++;
+            if (frameCount % 10 === 0) {
+                updateStats();
+            }
+
+            animationId = requestAnimationFrame(loop);
+        }
+
+        // === 交互与UI逻辑 ===
+
+        function updateStats() {
+            // 由于分子守恒且立即重生，这里直接显示总量即可
+            document.getElementById('stat-gas').innerText = molecules.length; 
+            document.getElementById('stat-elec').innerText = electrons.length;
+            document.getElementById('stat-pos').innerText = posIons.length;
+            document.getElementById('stat-neg').innerText = negIons.length;
+        }
+
+        document.getElementById('btn-start').addEventListener('click', () => {
+            if (!isRunning) {
+                isRunning = true;
+                loop();
+            }
+        });
+
+        document.getElementById('btn-pause').addEventListener('click', () => {
+            isRunning = false;
+            cancelAnimationFrame(animationId);
+        });
+
+        document.getElementById('btn-reset').addEventListener('click', () => {
+            isRunning = false;
+            cancelAnimationFrame(animationId);
+            initSimulation();
+        });
+
+        document.getElementById('param-ion').addEventListener('input', (e) => {
+            p_ionize = parseFloat(e.target.value);
+            document.getElementById('val-ion').innerText = p_ionize.toFixed(3);
+        });
+
+        document.getElementById('param-att').addEventListener('input', (e) => {
+            p_attach = parseFloat(e.target.value);
+            document.getElementById('val-att').innerText = p_attach.toFixed(3);
+        });
+
+        document.getElementById('param-pert').addEventListener('input', (e) => {
+            perturbation = parseFloat(e.target.value);
+            document.getElementById('val-pert').innerText = perturbation.toFixed(1);
+        });
+
+        initSimulation();
+
+    </script>
+</body>
+</html>

@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>气体碰撞电离仿真 - 物理参数微调版 (Loss 21)</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f4f4f9;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            gap: 20px;
+        }
+        #canvas-container {
+            background-color: #ffffff;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+            border-radius: 8px;
+            overflow: hidden;
+            border: 2px solid #ddd;
+            position: relative;
+        }
+        canvas {
+            display: block;
+        }
+        .electrode-label {
+            position: absolute;
+            width: 100%;
+            text-align: center;
+            font-weight: bold;
+            color: #555;
+            background: rgba(255,255,255,0.7);
+            padding: 4px 0;
+            pointer-events: none;
+            z-index: 5;
+        }
+        .anode { top: 0; border-bottom: 2px dashed #ff9900; }
+        .cathode { bottom: 0; border-top: 2px dashed #ff9900; }
+        
+        #controls {
+            background-color: #ffffff;
+            padding: 25px;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+            width: 300px;
+        }
+        h2 { margin-top: 0; font-size: 1.2rem; color: #333; }
+        .control-group { margin-bottom: 20px; }
+        label { display: block; font-weight: bold; margin-bottom: 5px; color: #555; font-size: 0.9rem; }
+        input[type="range"] { width: 100%; cursor: pointer; }
+        .value-display { float: right; color: #0066cc; font-weight: bold; }
+        
+        button {
+            width: 100%;
+            padding: 12px;
+            margin-bottom: 10px;
+            font-size: 1rem;
+            font-weight: bold;
+            color: white;
+            background-color: #007bff;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        button:hover { background-color: #0056b3; }
+        button#resetBtn { background-color: #6c757d; }
+
+        .stats-box {
+            background: #f8f9fa;
+            border: 1px solid #ddd;
+            padding: 15px;
+            border-radius: 4px;
+            margin-top: 20px;
+        }
+        .stat-item {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 8px;
+            font-size: 0.95rem;
+            font-weight: bold;
+        }
+        .color-dot {
+            display: inline-block;
+            width: 12px; height: 12px;
+            border-radius: 50%;
+            margin-right: 8px;
+            vertical-align: middle;
+        }
+    </style>
+    <link rel="stylesheet" href="./sim-overlay.css">
+</head>
+<body>
+
+    <div id="canvas-container">
+        <div class="electrode-label anode">阳极 (Anode)</div>
+        <canvas id="simCanvas" width="800" height="800"></canvas>
+        <div class="electrode-label cathode">阴极 (Cathode)</div>
+    </div>
+
+    <div id="controls">
+        <h2>仿真参数设置</h2>
+        
+        <div class="control-group">
+            <label>
+                气压 (Gas Pressure)
+                <span class="value-display" id="pressureVal">120</span>
+            </label>
+            <input type="range" id="pressureInput" min="20" max="350" value="120">
+        </div>
+
+        <div class="control-group">
+            <label>
+                电子热运动随机扰动
+                <span class="value-display" id="perturbVal">1.2</span>
+            </label>
+            <input type="range" id="perturbInput" min="0" max="4" step="0.1" value="1.2">
+        </div>
+
+        <button id="startBtn">开始 / 暂停</button>
+        <button id="resetBtn">重置并生成初始电子</button>
+
+        <div class="stats-box">
+            <h3 style="margin-top: 0; font-size: 1rem;">实时统计</h3>
+            <div class="stat-item">
+                <span><span class="color-dot" style="background: #a0a0a0;"></span>气体分子:</span>
+                <span id="gasCount">0</span>
+            </div>
+            <div class="stat-item">
+                <span><span class="color-dot" style="background: #0000ff;"></span>活动电子:</span>
+                <span id="elecCount">0</span>
+            </div>
+            <div class="stat-item">
+                <span><span class="color-dot" style="background: #ff0000;"></span>活动正离子:</span>
+                <span id="ionCount">0</span>
+            </div>
+        </div>
+    </div>
+
+<script src="./sim-overlays.js"></script>
+<script>
+        // --- 1. 物理参数 ---
+        const CANVAS_SIZE = 800;
+        const R_GAS = 5;
+        const R_ION = 5;
+        const R_ELEC = 1.5;
+        
+        const MAX_ELEC_SPEED = 8.5;
+        const ION_SPEED = 0.6;
+        const GAS_THERMAL_SPEED = 0.3; 
+        
+        const E_FIELD_WORK = 2.4; 
+        
+        // 【核心修改点】
+        const COLLISION_LOSS = 21;     // 每次碰撞损失的能量设置为 21
+        const IONIZATION_ENERGY = 45;  
+        const MAX_PARTICLES_LIMIT = 15000; 
+
+        // --- 2. 状态变量 ---
+        const canvas = document.getElementById('simCanvas');
+        const ctx = canvas.getContext('2d');
+        let animationId;
+        let isRunning = false;
+        let gasIdCounter = 0;
+
+        let gases = [];
+        let electrons = [];
+        let ions = [];
+
+        const pressInput = document.getElementById('pressureInput');
+        const perturbInput = document.getElementById('perturbInput');
+        const pressVal = document.getElementById('pressureVal');
+        const perturbVal = document.getElementById('perturbVal');
+        
+        const gasCountEl = document.getElementById('gasCount');
+        const elecCountEl = document.getElementById('elecCount');
+        const ionCountEl = document.getElementById('ionCount');
+        const startBtn = document.getElementById('startBtn');
+
+        pressInput.oninput = () => pressVal.innerText = pressInput.value;
+        perturbInput.oninput = () => perturbVal.innerText = perturbInput.value;
+
+        // --- 3. 粒子类定义 ---
+        class Gas {
+            constructor(x, y) {
+                this.id = gasIdCounter++;
+                this.x = x;
+                this.y = y;
+                let angle = Math.random() * Math.PI * 2;
+                let speed = Math.random() * GAS_THERMAL_SPEED;
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                if (this.x <= R_GAS || this.x >= CANVAS_SIZE - R_GAS) this.vx *= -1;
+                if (this.y <= 40 || this.y >= CANVAS_SIZE - 40) this.vy *= -1;
+            }
+            draw(ctx) {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, R_GAS, 0, Math.PI * 2);
+                ctx.fillStyle = '#a0a0a0';
+                ctx.fill();
+            }
+        }
+
+        class Electron {
+            constructor(x, y) {
+                this.x = x; this.y = y;
+                this.vx = (Math.random() - 0.5) * 2;
+                this.vy = -3;
+                this.energy = 10;
+                this.lastHitId = -1; 
+            }
+            update(perturbation) {
+                let oldY = this.y;
+                this.vy -= 0.5; // 电场向上加速
+                this.vx += (Math.random() - 0.5) * perturbation;
+                this.vy += (Math.random() - 0.5) * perturbation;
+
+                let speed = Math.hypot(this.vx, this.vy);
+                if (speed > MAX_ELEC_SPEED) {
+                    this.vx *= MAX_ELEC_SPEED / speed;
+                    this.vy *= MAX_ELEC_SPEED / speed;
+                }
+
+                this.x += this.vx;
+                this.y += this.vy;
+
+                if (this.y < oldY) {
+                    this.energy += (oldY - this.y) * E_FIELD_WORK;
+                }
+            }
+            draw(ctx) {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, R_ELEC, 0, Math.PI * 2);
+                ctx.fillStyle = '#0000ff';
+                ctx.fill();
+            }
+        }
+
+        class Ion {
+            constructor(x, y) {
+                this.x = x; this.y = y;
+                this.vy = 0;
+            }
+            update() {
+                this.vy += 0.02; 
+                if (this.vy > ION_SPEED) this.vy = ION_SPEED;
+                this.y += this.vy;
+            }
+            draw(ctx) {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, R_ION, 0, Math.PI * 2);
+                ctx.fillStyle = '#ff0000';
+                ctx.fill();
+            }
+        }
+
+        // --- 4. 仿真核心逻辑 ---
+        function initSimulation() {
+            gases = []; electrons = []; ions = [];
+            gasIdCounter = 0;
+            
+            let targetGasCount = Math.floor(pressInput.value * 28);
+            let attempts = 0;
+            while (gases.length < targetGasCount && attempts < targetGasCount * 15) {
+                let gx = Math.random() * (CANVAS_SIZE - 2*R_GAS) + R_GAS;
+                let gy = Math.random() * (CANVAS_SIZE - 80) + 40;
+                
+                let overlap = false;
+                for (let i = 0; i < gases.length; i++) {
+                    let dx = gx - gases[i].x;
+                    let dy = gy - gases[i].y;
+                    if (dx*dx + dy*dy < (R_GAS * 2.05) * (R_GAS * 2.05)) {
+                        overlap = true;
+                        break;
+                    }
+                }
+                if (!overlap) gases.push(new Gas(gx, gy));
+                attempts++;
+            }
+
+            electrons.push(new Electron(CANVAS_SIZE / 2, CANVAS_SIZE - 30));
+            updateStats();
+        }
+
+        function updateSimulation() {
+            let perturb = parseFloat(perturbInput.value);
+
+            for (let g of gases) { g.update(); }
+
+            for (let i = electrons.length - 1; i >= 0; i--) {
+                let e = electrons[i];
+                e.update(perturb);
+
+                if (e.y < 0 || e.x < 0 || e.x > CANVAS_SIZE) {
+                    electrons.splice(i, 1);
+                    continue;
+                }
+
+                for (let j = 0; j < gases.length; j++) {
+                    let g = gases[j];
+                    
+                    // 唯一标识校验：防止同一分子在不同帧或同一帧连续触发碰撞
+                    if (e.lastHitId === g.id) continue; 
+
+                    let dx = e.x - g.x;
+                    let dy = e.y - g.y;
+                    let distSq = dx*dx + dy*dy;
+                    let minDist = R_ELEC + R_GAS;
+                    
+                    if (distSq < minDist * minDist) {
+                        e.lastHitId = g.id;
+
+                        // 强制物理推离逻辑
+                        let dist = Math.sqrt(distSq);
+                        e.x = g.x + (dx/dist) * (minDist + 1.15);
+                        e.y = g.y + (dy/dist) * (minDist + 1.15);
+
+                        e.energy -= COLLISION_LOSS;
+                        if (e.energy < 0) e.energy = 0;
+
+                        if (e.energy >= IONIZATION_ENERGY) {
+                            e.energy -= IONIZATION_ENERGY;
+                            if (electrons.length < MAX_PARTICLES_LIMIT) {
+                                ions.push(new Ion(g.x, g.y));
+                                let newE = new Electron(g.x, g.y);
+                                newE.lastHitId = g.id; 
+                                newE.energy = e.energy * 0.5;
+                                e.energy *= 0.5;
+                                electrons.push(newE);
+                            }
+                        } else {
+                            // 弹性/非弹性散射后的能量残留
+                            let currentSpeed = Math.hypot(e.vx, e.vy) * 0.67;
+                            let angle = Math.random() * Math.PI * 2;
+                            e.vx = Math.cos(angle) * currentSpeed;
+                            e.vy = Math.sin(angle) * currentSpeed;
+                        }
+                        break; 
+                    }
+                }
+            }
+
+            for (let i = ions.length - 1; i >= 0; i--) {
+                let ion = ions[i];
+                ion.update();
+                if (ion.y > CANVAS_SIZE) ions.splice(i, 1);
+            }
+        }
+
+        function drawSimulation() {
+            ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+
+            for (let g of gases) { g.draw(ctx); }
+            for (let ion of ions) { ion.draw(ctx); }
+            for (let e of electrons) { e.draw(ctx); }
+        }
+
+        function updateStats() {
+            gasCountEl.innerText = gases.length;
+            elecCountEl.innerText = electrons.length;
+            ionCountEl.innerText = ions.length;
+        }
+
+        function loop() {
+            if (isRunning) {
+                updateSimulation();
+                drawSimulation();
+                updateStats();
+                animationId = requestAnimationFrame(loop);
+            }
+        }
+
+        startBtn.onclick = () => {
+            if (!isRunning) {
+                if(electrons.length === 0 && ions.length === 0) initSimulation();
+                isRunning = true;
+                startBtn.innerText = '暂停';
+                loop();
+            } else {
+                isRunning = false;
+                startBtn.innerText = '继续';
+                cancelAnimationFrame(animationId);
+            }
+        };
+
+        document.getElementById('resetBtn').onclick = () => {
+            isRunning = false;
+            startBtn.innerText = '开始仿真';
+            cancelAnimationFrame(animationId);
+            initSimulation();
+            drawSimulation(); 
+        };
+
+        window.onload = () => {
+            initSimulation();
+            drawSimulation();
+        };
+
+    </script>
+</body>
+</html>

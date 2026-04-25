@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>行波折反射过程演示</title>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --bg: #f8fafc;
+            --panel-bg: #ffffff;
+            --border: #e2e8f0;
+            --text: #1e293b;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+        }
+        .container {
+            display: flex;
+            flex-direction: row;
+            gap: 20px;
+            max-width: 1400px;
+            width: 100%;
+        }
+        .controls {
+            background-color: var(--panel-bg);
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1);
+            width: 320px;
+            flex-shrink: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+        .displays {
+            flex-grow: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+        .card {
+            background-color: var(--panel-bg);
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1);
+        }
+        h1 { font-size: 1.5rem; margin-top: 0; color: var(--primary); }
+        h3 { margin-top: 0; margin-bottom: 15px; font-size: 1.1rem; border-bottom: 2px solid var(--border); padding-bottom: 10px;}
+        .control-group { display: flex; flex-direction: column; gap: 8px; }
+        label { font-weight: 600; font-size: 0.9rem; }
+        select, input[type="range"], input[type="number"] {
+            padding: 8px;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            font-size: 1rem;
+            width: 100%;
+            box-sizing: border-box;
+        }
+        .value-display { font-size: 0.85rem; color: #64748b; margin-top: -5px; }
+        button {
+            padding: 12px;
+            background-color: var(--primary);
+            color: white;
+            border: none;
+            border-radius: 6px;
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 0.2s;
+        }
+        button:hover { background-color: #1d4ed8; }
+        canvas {
+            width: 100%;
+            height: auto;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            background-color: #fafafa;
+        }
+        .legend {
+            display: flex;
+            gap: 15px;
+            font-size: 0.85rem;
+            margin-bottom: 10px;
+            flex-wrap: wrap;
+        }
+        .legend-item { display: flex; align-items: center; gap: 5px; }
+        .color-box { width: 16px; height: 16px; border-radius: 3px; }
+        .info-box {
+            background: #eff6ff;
+            border-left: 4px solid var(--primary);
+            padding: 10px;
+            font-size: 0.9rem;
+            border-radius: 4px;
+        }
+    </style>
+    <link rel="stylesheet" href="./sim-overlay.css">
+</head>
+<body>
+
+<div class="container">
+    <div class="controls">
+        <h1>参数设置</h1>
+        
+        <div class="control-group">
+            <label for="waveType">入射电压波类型</label>
+            <select id="waveType">
+                <option value="step">无限长直角波</option>
+                <option value="ramp">斜角平顶波 (波前T=20)</option>
+            </select>
+        </div>
+
+        <div class="control-group">
+            <label for="z2Mode">阻抗 Z2 设置 (基准 Z1=1)</label>
+            <select id="z2Mode">
+                <option value="0">短路 (Z2 = 0)</option>
+                <option value="0.5">阻抗变小 (Z2 = 0.5 * Z1)</option>
+                <option value="1">匹配 (Z2 = Z1)</option>
+                <option value="3" selected>阻抗变大 (Z2 = 3 * Z1)</option>
+                <option value="infinity">开路 (Z2 = ∞)</option>
+                <option value="custom">自定义倍数...</option>
+            </select>
+            <input type="number" id="z2Custom" value="2" min="0" step="0.1" style="display: none;" placeholder="输入Z2/Z1倍数">
+        </div>
+
+        <div class="info-box">
+            反射系数 β: <span id="betaDisp">0.50</span><br>
+            折射系数 α: <span id="alphaDisp">1.50</span>
+        </div>
+
+        <div class="control-group">
+            <label for="timeSlider">时间进程: <span id="timeVal">0</span> μs</label>
+            <input type="range" id="timeSlider" min="0" max="200" value="0" step="1">
+        </div>
+
+        <button id="playBtn">▶ 播放 / 暂停</button>
+        <button id="resetBtn" style="background-color: #64748b;">重置</button>
+    </div>
+
+    <div class="displays">
+        <div class="card">
+            <h3>图1：线路连接拓扑与空间电压分布</h3>
+            <div class="legend">
+                <div class="legend-item"><div class="color-box" style="background: #000;"></div> 实际合成电压</div>
+                <div class="legend-item"><div class="color-box" style="background: #2563eb;"></div> 入射波</div>
+                <div class="legend-item"><div class="color-box" style="background: #dc2626;"></div> 反射波</div>
+                <div class="legend-item"><div class="color-box" style="background: #16a34a;"></div> 折射波</div>
+            </div>
+            <canvas id="spatialCanvas" width="900" height="400"></canvas>
+        </div>
+
+        <div class="card">
+            <h3>图2：节点1 电压波形</h3>
+            <canvas id="nodeCanvas" width="900" height="250"></canvas>
+        </div>
+    </div>
+</div>
+
+<script src="./sim-overlays.js"></script>
+<script>
+    // --- 物理参数与状态 ---
+    const U = 100;         // 入射波幅值
+    const v = 1;           // 波速 (1个单位长度/单位时间)
+    const T = 20;          // 斜角波波前时间
+    const t0 = 50;         // 入射波到达节点1的时间
+
+    let currentTime = 0;
+    let isPlaying = false;
+    let animationId;
+
+    let k = 3;             // Z2 / Z1 比例
+    let alpha = 1.5;       // 折射系数 (2Z2 / (Z1+Z2) = 2k / (k+1))
+    let beta = 0.5;        // 反射系数 ((Z2-Z1) / (Z1+Z2) = (k-1) / (k+1))
+
+    // --- DOM 元素 ---
+    const waveTypeSel = document.getElementById('waveType');
+    const z2ModeSel = document.getElementById('z2Mode');
+    const z2CustomInput = document.getElementById('z2Custom');
+    const timeSlider = document.getElementById('timeSlider');
+    const timeValDisp = document.getElementById('timeVal');
+    const playBtn = document.getElementById('playBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const alphaDisp = document.getElementById('alphaDisp');
+    const betaDisp = document.getElementById('betaDisp');
+
+    const spatialCtx = document.getElementById('spatialCanvas').getContext('2d');
+    const nodeCtx = document.getElementById('nodeCanvas').getContext('2d');
+
+    // --- 事件监听 ---
+    function updateImpedance() {
+        let mode = z2ModeSel.value;
+        if (mode === 'custom') {
+            z2CustomInput.style.display = 'block';
+            k = parseFloat(z2CustomInput.value) || 0;
+        } else {
+            z2CustomInput.style.display = 'none';
+            if (mode === 'infinity') {
+                k = Infinity;
+            } else {
+                k = parseFloat(mode);
+            }
+        }
+
+        if (k === Infinity) {
+            beta = 1;
+            alpha = 2;
+        } else {
+            beta = (k - 1) / (k + 1);
+            alpha = 2 * k / (k + 1);
+        }
+        
+        betaDisp.textContent = beta.toFixed(2);
+        alphaDisp.textContent = alpha.toFixed(2);
+        draw();
+    }
+
+    z2ModeSel.addEventListener('change', updateImpedance);
+    z2CustomInput.addEventListener('input', updateImpedance);
+    waveTypeSel.addEventListener('change', draw);
+    
+    timeSlider.addEventListener('input', (e) => {
+        currentTime = parseFloat(e.target.value);
+        timeValDisp.textContent = currentTime;
+        draw();
+    });
+
+    playBtn.addEventListener('click', () => {
+        isPlaying = !isPlaying;
+        playBtn.textContent = isPlaying ? "⏸ 暂停" : "▶ 播放 / 暂停";
+        if (isPlaying) animate();
+    });
+
+    resetBtn.addEventListener('click', () => {
+        isPlaying = false;
+        playBtn.textContent = "▶ 播放 / 暂停";
+        currentTime = 0;
+        timeSlider.value = 0;
+        timeValDisp.textContent = "0";
+        draw();
+    });
+
+    // --- 波形计算函数 ---
+    // 计算在本地坐标 xi 下的纯入射电压 (xi = t_local)
+    function f_inc(xi) {
+        if (xi < 0) return 0;
+        const type = waveTypeSel.value;
+        if (type === 'step') {
+            return U;
+        } else {
+            return xi < T ? (U / T) * xi : U;
+        }
+    }
+
+    // --- 绘图逻辑 ---
+    function draw() {
+        drawSpatial();
+        drawNode();
+    }
+
+    function drawSpatial() {
+        const canvas = spatialCtx.canvas;
+        const width = canvas.width;
+        const height = canvas.height;
+        spatialCtx.clearRect(0, 0, width, height);
+
+        const xMin = -80, xMax = 80; // 物理空间坐标
+        const topY = 320;            // 拓扑图所处的Y坐标
+
+        // 坐标映射
+        const mapX = (x) => 50 + ((x - xMin) / (xMax - xMin)) * (width - 100);
+        const mapY = (v) => 250 - v; // 0V 在 y=250, 100V 在 y=150, 200V 在 y=50
+
+        // 1. 绘制网格和坐标轴
+        spatialCtx.strokeStyle = '#e2e8f0';
+        spatialCtx.lineWidth = 1;
+        spatialCtx.beginPath();
+        for(let v = -100; v <= 200; v+=50) {
+            spatialCtx.moveTo(40, mapY(v));
+            spatialCtx.lineTo(width-40, mapY(v));
+        }
+        spatialCtx.stroke();
+        
+        spatialCtx.fillStyle = '#64748b';
+        spatialCtx.font = '12px sans-serif';
+        spatialCtx.textAlign = 'right';
+        for(let v = -100; v <= 200; v+=50) {
+            spatialCtx.fillText(v + 'V', 35, mapY(v) + 4);
+        }
+
+        // 2. 绘制线路拓扑 (下方)
+        const nodeX = mapX(0);
+        spatialCtx.lineWidth = 6;
+        
+        // Z1 线路
+        spatialCtx.strokeStyle = '#94a3b8';
+        spatialCtx.beginPath();
+        spatialCtx.moveTo(mapX(xMin), topY);
+        spatialCtx.lineTo(nodeX, topY);
+        spatialCtx.stroke();
+        spatialCtx.fillStyle = '#0f172a';
+        spatialCtx.textAlign = 'center';
+        spatialCtx.fillText('线路 Z1 (阻抗基准)', mapX(-40), topY + 25);
+
+        // Z2 线路 (粗细或者颜色根据阻抗变化)
+        spatialCtx.strokeStyle = k === 0 ? '#ef4444' : (k === Infinity ? 'transparent' : '#cbd5e1');
+        spatialCtx.beginPath();
+        spatialCtx.moveTo(nodeX, topY);
+        spatialCtx.lineTo(mapX(xMax), topY);
+        spatialCtx.stroke();
+        let z2Label = k === Infinity ? '线路断开 (开路)' : (k === 0 ? '接地 (短路)' : `线路 Z2 (阻抗 ${k}×Z1)`);
+        spatialCtx.fillText(z2Label, mapX(40), topY + 25);
+
+        // 节点1标记
+        spatialCtx.fillStyle = '#0f172a';
+        spatialCtx.beginPath();
+        spatialCtx.arc(nodeX, topY, 6, 0, Math.PI * 2);
+        spatialCtx.fill();
+        spatialCtx.fillText('节点 1', nodeX, topY - 15);
+        
+        // 0V 参考线
+        spatialCtx.strokeStyle = '#cbd5e1';
+        spatialCtx.lineWidth = 2;
+        spatialCtx.beginPath();
+        spatialCtx.moveTo(40, mapY(0));
+        spatialCtx.lineTo(width-40, mapY(0));
+        spatialCtx.stroke();
+
+        // 3. 计算并绘制波形
+        spatialCtx.lineWidth = 2;
+        
+        spatialCtx.beginPath(); spatialCtx.strokeStyle = 'rgba(37, 99, 235, 0.5)'; // 入射波 蓝
+        const pathInc = new Path2D();
+        spatialCtx.beginPath(); spatialCtx.strokeStyle = 'rgba(220, 38, 38, 0.5)'; // 反射波 红
+        const pathRef = new Path2D();
+        spatialCtx.beginPath(); spatialCtx.strokeStyle = 'rgba(22, 163, 74, 0.5)'; // 折射波 绿
+        const pathTrans = new Path2D();
+        spatialCtx.beginPath(); spatialCtx.strokeStyle = '#000000'; // 总波 黑
+        spatialCtx.lineWidth = 3;
+        const pathTotal = new Path2D();
+
+        for (let px = xMin; px <= xMax; px += 0.5) {
+            let xPlot = mapX(px);
+            let u_inc = 0, u_ref = 0, u_trans = 0, u_total = 0;
+
+            if (px <= 0) {
+                // 线路 1
+                u_inc = f_inc(currentTime - px/v - t0); // 向右传
+                u_ref = beta * f_inc(currentTime + px/v - t0); // 向左传
+                u_total = u_inc + u_ref;
+            } else {
+                // 线路 2
+                u_trans = alpha * f_inc(currentTime - px/v - t0); // 向右传
+                u_total = u_trans;
+            }
+
+            // 绘制点
+            if (px === xMin) {
+                pathInc.moveTo(xPlot, mapY(u_inc));
+                pathRef.moveTo(xPlot, mapY(u_ref));
+                pathTrans.moveTo(xPlot, mapY(u_trans));
+                pathTotal.moveTo(xPlot, mapY(u_total));
+            } else {
+                if (px <= 0) {
+                    pathInc.lineTo(xPlot, mapY(u_inc));
+                    pathRef.lineTo(xPlot, mapY(u_ref));
+                }
+                if (px >= 0) {
+                    if (px === 0.5) { pathTrans.moveTo(xPlot, mapY(u_trans)); } // 桥接
+                    pathTrans.lineTo(xPlot, mapY(u_trans));
+                }
+                pathTotal.lineTo(xPlot, mapY(u_total));
+            }
+        }
+
+        spatialCtx.setLineDash([5, 5]);
+        spatialCtx.strokeStyle = '#2563eb'; spatialCtx.stroke(pathInc);
+        spatialCtx.strokeStyle = '#dc2626'; spatialCtx.stroke(pathRef);
+        spatialCtx.strokeStyle = '#16a34a'; spatialCtx.stroke(pathTrans);
+        
+        spatialCtx.setLineDash([]);
+        spatialCtx.strokeStyle = '#000000'; spatialCtx.stroke(pathTotal);
+    }
+
+    function drawNode() {
+        const canvas = nodeCtx.canvas;
+        const width = canvas.width;
+        const height = canvas.height;
+        nodeCtx.clearRect(0, 0, width, height);
+
+        const tMax = 200;
+        const mapX = (t) => 50 + (t / tMax) * (width - 80);
+        const mapY = (v) => 200 - v; // 0V 在 y=200, 200V 在 y=0
+
+        // 1. 网格与坐标轴
+        nodeCtx.strokeStyle = '#e2e8f0';
+        nodeCtx.lineWidth = 1;
+        nodeCtx.beginPath();
+        for(let v = 0; v <= 200; v+=50) {
+            nodeCtx.moveTo(40, mapY(v));
+            nodeCtx.lineTo(width-20, mapY(v));
+        }
+        for(let t = 0; t <= tMax; t+=50) {
+            nodeCtx.moveTo(mapX(t), mapY(0));
+            nodeCtx.lineTo(mapX(t), mapY(200));
+        }
+        nodeCtx.stroke();
+
+        nodeCtx.fillStyle = '#64748b';
+        nodeCtx.font = '12px sans-serif';
+        nodeCtx.textAlign = 'right';
+        for(let v = 0; v <= 200; v+=50) {
+            nodeCtx.fillText(v + 'V', 35, mapY(v) + 4);
+        }
+        nodeCtx.textAlign = 'center';
+        for(let t = 0; t <= tMax; t+=50) {
+            nodeCtx.fillText(t + 'μs', mapX(t), mapY(0) + 15);
+        }
+
+        // 2. 绘制全历程底色线 (虚线)
+        nodeCtx.beginPath();
+        for (let t = 0; t <= tMax; t++) {
+            let u_node = alpha * f_inc(t - t0);
+            if (t === 0) nodeCtx.moveTo(mapX(t), mapY(u_node));
+            else nodeCtx.lineTo(mapX(t), mapY(u_node));
+        }
+        nodeCtx.strokeStyle = '#cbd5e1';
+        nodeCtx.lineWidth = 2;
+        nodeCtx.setLineDash([4, 4]);
+        nodeCtx.stroke();
+        nodeCtx.setLineDash([]);
+
+        // 3. 绘制当前时间已发生的波形实线
+        nodeCtx.beginPath();
+        for (let t = 0; t <= currentTime; t++) {
+            let u_node = alpha * f_inc(t - t0);
+            if (t === 0) nodeCtx.moveTo(mapX(t), mapY(u_node));
+            else nodeCtx.lineTo(mapX(t), mapY(u_node));
+        }
+        nodeCtx.strokeStyle = '#2563eb';
+        nodeCtx.lineWidth = 3;
+        nodeCtx.stroke();
+
+        // 标记当前时间点
+        let current_u = alpha * f_inc(currentTime - t0);
+        nodeCtx.fillStyle = '#ef4444';
+        nodeCtx.beginPath();
+        nodeCtx.arc(mapX(currentTime), mapY(current_u), 5, 0, Math.PI * 2);
+        nodeCtx.fill();
+    }
+
+    function animate() {
+        if (!isPlaying) return;
+        currentTime += 0.5;
+        if (currentTime > 200) {
+            currentTime = 0; // 循环播放
+        }
+        timeSlider.value = currentTime;
+        timeValDisp.textContent = Math.floor(currentTime);
+        draw();
+        animationId = requestAnimationFrame(animate);
+    }
+
+    // 初始化显示
+    updateImpedance();
+
+</script>
+</body>
+</html>

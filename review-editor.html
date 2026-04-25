@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>手动批阅</title>
+  <link rel="stylesheet" href="./styles.css?v=20260422-submit-review-fix">
+</head>
+<body class="analytics-page">
+  <div class="analytics-page__shell review-editor">
+    <section class="analytics-card review-editor__meta-card">
+      <div class="analytics-card__head">
+        <div>
+          <p class="panel-card__eyebrow">手动批阅</p>
+          <h1 id="reviewTitle" class="panel-card__title">加载中...</h1>
+          <p id="reviewMeta" class="muted-note"></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="analytics-card review-editor__workspace">
+      <div class="review-editor__floating">
+        <div class="review-toolbar">
+          <button class="mini-btn is-active" type="button" data-mark="browse">浏览</button>
+          <button class="mini-btn" type="button" data-mark="correct">对号</button>
+          <button class="mini-btn" type="button" data-mark="wrong">错号</button>
+          <button class="mini-btn" type="button" data-mark="half">半对</button>
+          <button class="mini-btn" type="button" data-mark="underline">下划线</button>
+          <span class="review-toolbar__divider"></span>
+          <button class="mini-btn mini-btn--score" type="button" data-score-mark="1">1分</button>
+          <button class="mini-btn mini-btn--score" type="button" data-score-mark="2">2分</button>
+          <button class="mini-btn mini-btn--score" type="button" data-score-mark="3">3分</button>
+          <button class="mini-btn mini-btn--score" type="button" data-score-mark="4">4分</button>
+          <button class="mini-btn mini-btn--score" type="button" data-score-mark="5">5分</button>
+          <button class="mini-btn mini-btn--score" type="button" data-score-mark="6">6分</button>
+          <button class="mini-btn mini-btn--score" type="button" data-score-mark="7">7分</button>
+          <button class="mini-btn mini-btn--score" type="button" data-score-mark="8">8分</button>
+          <button class="mini-btn mini-btn--score" type="button" data-score-mark="9">9分</button>
+          <button class="mini-btn mini-btn--score" type="button" data-score-mark="10">10分</button>
+          <button id="clearAnnotationsBtn" class="ghost-btn" type="button">清空批注</button>
+        </div>
+
+        <div class="review-editor__floating-row">
+          <div class="review-score-strip">
+            <div class="review-score-chip">
+              <span>分项累计</span>
+              <strong id="markTotalValue">0 分</strong>
+            </div>
+            <div class="review-score-chip">
+              <span>直接总分</span>
+              <strong id="directTotalValue">未填写</strong>
+            </div>
+            <div class="review-score-chip review-score-chip--highlight">
+              <span>最终总分</span>
+              <strong id="finalTotalValue">0 分</strong>
+            </div>
+          </div>
+
+          <div class="review-editor__floating-actions">
+            <label class="review-editor__score-input">
+              <span>直接总分</span>
+              <input id="directScoreInput" type="number" min="0" max="100" placeholder="留空则按分项累计">
+            </label>
+            <button id="openOriginalBtn" class="ghost-btn" type="button">打开原文</button>
+            <button id="saveReviewBtn" class="primary-btn" type="button">评分并保存</button>
+            <button id="exportReviewBtn" class="ghost-btn" type="button">导出批阅文件</button>
+          </div>
+        </div>
+      </div>
+
+      <label class="field review-editor__feedback">
+        <span>教师评语</span>
+        <textarea id="reviewFeedbackInput" rows="4" placeholder="请输入教师评语，系统会随批阅记录一并保存。"></textarea>
+      </label>
+
+      <div class="review-canvas-wrap">
+        <div id="reviewPreview" class="review-preview review-preview--pages"></div>
+      </div>
+      <p id="reviewHint" class="muted-note review-hint"></p>
+    </section>
+  </div>
+  <script src="./pdf-lib.min.js"></script>
+  <script src="./review-editor.js?v=20260422-submit-review-fix"></script>
+</body>
+</html>

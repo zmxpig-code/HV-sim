@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>变电站雷电过电压行波传播与接线拓扑仿真 (修正分量展示)</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f0f4f8;
+            margin: 0;
+            padding: 20px;
+            color: #2c3e50;
+        }
+        .container {
+            max-width: 1000px;
+            margin: 0 auto;
+            background: #fff;
+            padding: 20px 30px;
+            border-radius: 10px;
+            box-shadow: 0 8px 20px rgba(0,0,0,0.08);
+        }
+        h1 {
+            text-align: center;
+            font-size: 24px;
+            border-bottom: 2px solid #ecf0f1;
+            padding-bottom: 15px;
+            margin-bottom: 25px;
+        }
+        .controls {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 20px;
+            margin-bottom: 20px;
+            padding: 15px;
+            background: #f8fafc;
+            border-radius: 8px;
+            border: 1px solid #e2e8f0;
+        }
+        .control-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .controls label { font-weight: bold; min-width: 120px;}
+        input[type="range"] { width: 180px; cursor: pointer; }
+        button {
+            padding: 8px 18px;
+            border: none;
+            border-radius: 5px;
+            color: white;
+            font-size: 14px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        button.final-btn { background-color: #e67e22; }
+        button.final-btn:hover { background-color: #d35400; }
+        .status-bar {
+            text-align: center;
+            font-size: 16px;
+            font-weight: bold;
+            color: #e74c3c;
+            margin-bottom: 20px;
+            min-height: 24px;
+            padding: 10px;
+            background: #fdf2e9;
+            border-radius: 6px;
+            transition: all 0.3s ease;
+        }
+        .canvas-container { display: flex; flex-direction: column; gap: 20px; }
+        .canvas-box {
+            position: relative;
+            background: #fff;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        .canvas-title {
+            position: absolute;
+            top: 10px;
+            left: 15px;
+            font-size: 14px;
+            font-weight: bold;
+            color: #34495e;
+            background: rgba(255, 255, 255, 0.85);
+            padding: 4px 8px;
+            border-radius: 4px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+        canvas { display: block; width: 100%; height: auto; }
+        .legend {
+            position: absolute;
+            top: 10px;
+            right: 15px;
+            font-size: 11px;
+            background: rgba(255,255,255,0.9);
+            border: 1px solid #ccc;
+            padding: 6px 10px;
+            border-radius: 4px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+        .legend-item { display: flex; align-items: center; margin-bottom: 4px; }
+        .legend-item:last-child { margin-bottom: 0; }
+        .legend-color { width: 16px; height: 4px; margin-right: 8px; border-radius: 2px;}
+    </style>
+    <link rel="stylesheet" href="./sim-overlay.css">
+</head>
+<body>
+
+<div class="container">
+    <h1>变电站雷电过电压行波传播与接线拓扑仿真</h1>
+    
+    <div class="controls">
+        <div class="control-group">
+            <label>引线长度 l: <span id="l-val" style="color:#3498db;">20</span> m</label>
+            <input type="range" id="l-slider" min="10" max="40" value="20">
+        </div>
+        
+        <div class="control-group" style="border-left: 2px solid #e2e8f0; padding-left: 20px;">
+            <label>当前时间 t: <span id="t-val" style="color:#e74c3c;">0.0</span> μs</label>
+            <input type="range" id="t-slider" min="0" max="150" value="0" step="0.5">
+        </div>
+
+        <button id="btn-final" class="final-btn">⏩ 跳至最终稳态</button>
+    </div>
+
+    <div class="status-bar" id="stage-desc">准备就绪。手动拖动“当前时间 t”滑块开始观察。</div>
+
+    <div class="canvas-container">
+        <div class="canvas-box">
+            <div class="canvas-title">1. 线路空间波过程传播 (合成电压与各分量)</div>
+            <div class="legend" id="legend-spatial">
+                <div class="legend-item"><div class="legend-color" style="background: rgba(241, 196, 15, 0.7); border-radius:1px; border:1px dashed #f39c12;"></div>入射电压 (向前)</div>
+                <div class="legend-item"><div class="legend-color" style="background: rgba(52, 152, 219, 0.7); border-radius:1px; border:1px dashed #2980b9;"></div>节点2全反射 (向后)</div>
+                <div class="legend-item"><div class="legend-color" style="background: rgba(231, 76, 60, 0.7); border-radius:1px; border:1px dashed #c0392b;"></div>避雷器动作负波 (钳位波)</div>
+                <div class="legend-item"><div class="legend-color" style="background: rgba(46, 204, 113, 0.3); border:1px solid #27ae60;"></div>合成电压 (绿阴影)</div>
+            </div>
+            <canvas id="spatial-canvas" width="1000" height="350"></canvas>
+        </div>
+
+        <div class="canvas-box">
+            <div class="canvas-title">2. 节点1 (母线) 与 节点2 (变压器) 电压波形</div>
+            <div class="legend" id="legend-time">
+                <div class="legend-item"><div class="legend-color" style="background: #e74c3c;"></div>节点1 (避雷器端)</div>
+                <div class="legend-item"><div class="legend-color" style="background: #3498db;"></div>节点2 (变压器端)</div>
+            </div>
+            <canvas id="time-canvas" width="1000" height="300"></canvas>
+        </div>
+    </div>
+</div>
+
+<script src="./sim-overlays.js"></script>
+<script>
+    const spatialCanvas = document.getElementById('spatial-canvas');
+    const ctxS = spatialCanvas.getContext('2d');
+    const timeCanvas = document.getElementById('time-canvas');
+    const ctxT = timeCanvas.getContext('2d');
+
+    const W = 1000, HS = 350, HT = 300;
+
+    let a = 2.5;         
+    let v = 1;           
+    let Ur = 200;        
+    let L = 20;          
+    let tau = L / v;     
+    let tA = 0;          
+
+    let t = 0;
+    let tMax = 150;
+    
+    const X_INCOMING_START = 50;   
+    const X_NODE1 = 300;           
+    const X_NODE2 = 800;           
+    const Y_LINE = 220;            
+    const Y_GROUND = 320;          
+    const MAX_VOLTAGE_DRAW = 450;  
+
+    function getVComponents(x, time) {
+        let v_inc = 0, v_ref2 = 0, v_arr = 0;
+
+        // 1. 入射波 (向前传播)
+        if (time - x/v > 0) v_inc = a * (time - x/v);
+        // 2. 节点2开路全反射 (向后传播)
+        if (time - (2*tau - x/v) > 0) v_ref2 = a * (time - (2*tau - x/v));
+        // 3. 避雷器动作负反射波 (向两侧传播)
+        if (time > tA) {
+            if (x >= 0 && time - tA - x/v > 0) v_arr = -2 * a * (time - tA - x/v);
+            else if (x < 0 && time - tA + x/v > 0) v_arr = -2 * a * (time - tA + x/v);
+        }
+        
+        return {
+            total: v_inc + v_ref2 + v_arr,
+            incoming: v_inc,
+            reflect2: v_ref2,
+            arrester: v_arr
+        };
+    }
+
+    function updateParams() {
+        L = parseInt(document.getElementById('l-slider').value);
+        document.getElementById('l-val').innerText = L;
+        tau = L / v;
+        
+        tA = tau + Ur / (2 * a);
+        tMax = Math.ceil(tA + tau + 40); 
+        
+        const tSlider = document.getElementById('t-slider');
+        tSlider.max = tMax;
+        
+        if (t > tMax) {
+            t = tMax;
+            tSlider.value = tMax;
+            document.getElementById('t-val').innerText = t.toFixed(1);
+        }
+        updateStatusText();
+        drawAll();
+    }
+
+    function updateTime() {
+        t = parseFloat(document.getElementById('t-slider').value);
+        document.getElementById('t-val').innerText = t.toFixed(1);
+        updateStatusText();
+        drawAll();
+    }
+
+    function drawSpatialCanvas() {
+        ctxS.clearRect(0, 0, W, HS);
+
+        // 1. 绘制物理接线拓扑
+        ctxS.strokeStyle = "#2c3e50"; ctxS.lineWidth = 2; ctxS.beginPath(); ctxS.setLineDash([5, 5]);
+        ctxS.moveTo(X_INCOMING_START, Y_GROUND); ctxS.lineTo(X_NODE2 + 50, Y_GROUND); ctxS.stroke(); ctxS.setLineDash([]);
+        ctxS.beginPath(); ctxS.moveTo(X_INCOMING_START, Y_LINE); ctxS.lineTo(X_NODE2, Y_LINE); ctxS.stroke();
+        ctxS.fillStyle = "#2c3e50"; ctxS.beginPath(); ctxS.arc(X_NODE1, Y_LINE, 4, 0, Math.PI * 2); ctxS.fill();
+        ctxS.fillText("1 (母线)", X_NODE1 - 15, Y_LINE - 10); ctxS.beginPath(); ctxS.arc(X_NODE2, Y_LINE, 4, 0, Math.PI * 2); ctxS.fill();
+        ctxS.fillText("2 (变压器)", X_NODE2 - 25, Y_LINE - 10);
+        // 避雷器
+        ctxS.beginPath(); ctxS.moveTo(X_NODE1, Y_LINE); ctxS.lineTo(X_NODE1, Y_LINE + 20); ctxS.stroke();
+        ctxS.strokeRect(X_NODE1 - 10, Y_LINE + 20, 20, 40); ctxS.beginPath(); ctxS.moveTo(X_NODE1, Y_LINE + 25); ctxS.lineTo(X_NODE1, Y_LINE + 55); ctxS.moveTo(X_NODE1 - 5, Y_LINE + 45); ctxS.lineTo(X_NODE1, Y_LINE + 55); ctxS.lineTo(X_NODE1 + 5, Y_LINE + 45); ctxS.stroke(); ctxS.beginPath(); ctxS.moveTo(X_NODE1, Y_LINE + 60); ctxS.lineTo(X_NODE1, Y_GROUND); ctxS.stroke(); ctxS.fillText("FV", X_NODE1 + 15, Y_LINE + 45); drawGroundSymbol(ctxS, X_NODE1, Y_GROUND);
+        // 电容
+        ctxS.beginPath(); ctxS.moveTo(X_NODE2, Y_LINE); ctxS.lineTo(X_NODE2, Y_LINE + 40); ctxS.stroke(); ctxS.lineWidth = 3; ctxS.beginPath(); ctxS.moveTo(X_NODE2 - 15, Y_LINE + 40); ctxS.lineTo(X_NODE2 + 15, Y_LINE + 40); ctxS.stroke(); ctxS.beginPath(); ctxS.moveTo(X_NODE2 - 15, Y_LINE + 50); ctxS.lineTo(X_NODE2 + 15, Y_LINE + 50); ctxS.stroke(); ctxS.lineWidth = 2; ctxS.beginPath(); ctxS.moveTo(X_NODE2, Y_LINE + 50); ctxS.lineTo(X_NODE2, Y_GROUND); ctxS.stroke(); ctxS.fillText("C", X_NODE2 + 20, Y_LINE + 48); drawGroundSymbol(ctxS, X_NODE2, Y_GROUND);
+        ctxS.fillStyle = "#7f8c8d"; ctxS.font = "14px sans-serif"; ctxS.fillText("出线", X_INCOMING_START + 50, Y_LINE + 20); ctxS.fillText("引线 l", X_NODE1 + (X_NODE2 - X_NODE1)/2 - 15, Y_LINE + 20);
+
+        let scaleY = 150 / MAX_VOLTAGE_DRAW; 
+        let urY = Y_LINE - Ur * scaleY;
+        ctxS.strokeStyle = "rgba(231, 76, 60, 0.4)"; ctxS.lineWidth = 1; ctxS.setLineDash([4, 4]);
+        ctxS.beginPath(); ctxS.moveTo(X_INCOMING_START, urY); ctxS.lineTo(X_NODE2, urY); ctxS.stroke();
+        ctxS.setLineDash([]); ctxS.fillStyle = "#e74c3c"; ctxS.font = "12px sans-serif";
+        ctxS.fillText(`Ur (${Ur}kV)`, X_INCOMING_START, urY - 5);
+
+        let pixelToX = L / (X_NODE2 - X_NODE1); 
+
+        // 4. 绘制各分量波形 (修正：移除 Math.max 限制，允许负数电压画在水平线下方)
+        const drawWaveLine = (color, componentKey, lineWidth = 1.5) => {
+            ctxS.strokeStyle = color;
+            ctxS.lineWidth = lineWidth;
+            ctxS.setLineDash([4, 2]); 
+            ctxS.beginPath();
+            let firstPoint = true;
+            
+            for (let canvasX = X_INCOMING_START; canvasX <= X_NODE2; canvasX += 2) {
+                let physicalX = (canvasX - X_NODE1) * pixelToX;
+                let voltageObj = getVComponents(physicalX, t);
+                
+                // 关键修正：保留真实的负电压值
+                let v_val = voltageObj[componentKey]; 
+                
+                let canvasY = Y_LINE - v_val * scaleY;
+                if(firstPoint) {
+                    ctxS.moveTo(canvasX, canvasY);
+                    firstPoint = false;
+                } else {
+                    ctxS.lineTo(canvasX, canvasY);
+                }
+            }
+            ctxS.stroke();
+            ctxS.setLineDash([]); 
+        };
+
+        drawWaveLine("#f39c12", "incoming");  
+        drawWaveLine("#2980b9", "reflect2");  
+        drawWaveLine("#c0392b", "arrester");  // 红线：避雷器动作负波，现在能画到水平线下方了
+
+        // 5. 绘制线路上的空间合成电压波形 (修正：也移除了限制，保证数学真实性)
+        ctxS.fillStyle = "rgba(46, 204, 113, 0.3)"; 
+        ctxS.strokeStyle = "#27ae60"; 
+        ctxS.lineWidth = 2.5;
+        ctxS.beginPath(); ctxS.moveTo(X_INCOMING_START, Y_LINE);
+
+        for (let canvasX = X_INCOMING_START; canvasX <= X_NODE2; canvasX += 2) {
+            let physicalX = (canvasX - X_NODE1) * pixelToX;
+            let voltageObj = getVComponents(physicalX, t);
+            let voltage = voltageObj.total; // 关键修正：真实合成电压
+            ctxS.lineTo(canvasX, Y_LINE - voltage * scaleY);
+        }
+        ctxS.lineTo(X_NODE2, Y_LINE); ctxS.closePath();
+        ctxS.fill(); ctxS.stroke();
+    }
+
+    function drawGroundSymbol(ctx, x, y) {
+        ctx.beginPath();
+        ctx.moveTo(x - 12, y); ctx.lineTo(x + 12, y);
+        ctx.moveTo(x - 8, y + 4); ctx.lineTo(x + 8, y + 4);
+        ctx.moveTo(x - 4, y + 8); ctx.lineTo(x + 4, y + 8);
+        ctx.stroke();
+    }
+
+    function drawTimeCanvas() {
+        ctxT.clearRect(0, 0, W, HT);
+        
+        const padL = 60, padB = 40, padR = 20, padT = 20;
+        const plotW = W - padL - padR;
+        const plotH = HT - padB - padT;
+
+        const mapX = (val) => padL + (val / tMax) * plotW;
+        const mapY = (val) => HT - padB - (val / 500) * plotH; 
+
+        ctxT.strokeStyle = "#e2e8f0"; ctxT.lineWidth = 1; ctxT.beginPath();
+        for(let i=1; i<=5; i++) {
+            let y = mapY(i * 100); ctxT.moveTo(padL, y); ctxT.lineTo(W - padR, y);
+            let x = mapX(i * (tMax/5)); ctxT.moveTo(x, HT - padB); ctxT.lineTo(x, padT);
+        }
+        ctxT.stroke();
+
+        ctxT.strokeStyle = "#34495e"; ctxT.lineWidth = 1.5; ctxT.beginPath();
+        ctxT.moveTo(padL, padT); ctxT.lineTo(padL, HT - padB); ctxT.lineTo(W - padR, HT - padB);
+        ctxT.stroke();
+
+        ctxT.fillStyle = "#34495e"; ctxT.font = "12px sans-serif";
+        ctxT.textAlign = "right"; ctxT.fillText("0", padL - 8, HT - padB + 4); ctxT.fillText("500", padL - 8, padT + 4); ctxT.fillText("电压 U (kV)", padL + 20, padT - 5);
+        ctxT.textAlign = "center"; ctxT.fillText(tMax.toFixed(0), W - padR, HT - padB + 18); ctxT.fillText("时间 t (μs)", W - padR - 10, HT - padB + 35);
+        
+        ctxT.strokeStyle = "#e74c3c"; ctxT.lineWidth = 2.5; ctxT.beginPath();
+        for(let currT = 0; currT <= t; currT += 0.5) {
+            let px = mapX(currT); 
+            let v_data = getVComponents(0, currT);
+            let py = mapY(v_data.total);
+            if(currT === 0) ctxT.moveTo(px, py); else ctxT.lineTo(px, py);
+        }
+        ctxT.stroke();
+
+        ctxT.strokeStyle = "#3498db"; ctxT.lineWidth = 2.5; ctxT.beginPath();
+        for(let currT = 0; currT <= t; currT += 0.5) {
+            let px = mapX(currT); 
+            let v_data = getVComponents(L, currT);
+            let py = mapY(v_data.total);
+            if(currT === 0) ctxT.moveTo(px, py); else ctxT.lineTo(px, py);
+        }
+        ctxT.stroke();
+    }
+
+    function drawAll() {
+        drawSpatialCanvas();
+        drawTimeCanvas();
+    }
+
+    function updateStatusText() {
+        let text = "";
+        let elem = document.getElementById('stage-desc');
+        
+        if (t === 0) {
+            text = "准备就绪。请向右拖动“当前时间 t”滑块开始观察各分量波的传播。";
+            elem.style.color = "#7f8c8d"; elem.style.background = "#f8fafc";
+        } else if (t < tau) {
+            text = "第一阶段：只有入射电压波由节点1向节点2传播。图1绿阴影与橙色虚线重合。";
+            elem.style.color = "#2980b9"; elem.style.background = "#eaf2f8";
+        } else if (t < 2 * tau) {
+            text = "第二阶段：入射波在节点2发生正反射。此时节点2电压翻倍上升，合成波（绿）高于入射波。";
+            elem.style.color = "#8e44ad"; elem.style.background = "#f4ecf8";
+        } else if (t < tA) {
+            text = "第三阶段：节点2全反射波传回节点1，节点1电压叠加后以2a斜率急剧上升。";
+            elem.style.color = "#d35400"; elem.style.background = "#fdf2e9";
+        } else if (t < tA + tau) {
+            text = `第四阶段：节点1电压达到Ur(${Ur}kV)，避雷器动作。产生负反射波（红虚线，线下方）向两侧传播。`;
+            elem.style.color = "#c0392b"; elem.style.background = "#fdedec";
+        } else {
+            text = "第五阶段：避雷器的负向波到达节点2，叠加后抵消了上升率，使节点2电压恒定。";
+            elem.style.color = "#16a085"; elem.style.background = "#e8f8f5";
+        }
+        
+        if(t >= tMax) {
+            text = "已达到最大时间，展示全局过程的最终波形（稳态计算结果）。";
+            elem.style.color = "#2c3e50"; elem.style.background = "#ecf0f1";
+        }
+        elem.innerText = text;
+    }
+
+    document.getElementById('l-slider').addEventListener('input', updateParams);
+    document.getElementById('t-slider').addEventListener('input', updateTime);
+    
+    document.getElementById('btn-final').addEventListener('click', () => {
+        const tSlider = document.getElementById('t-slider');
+        tSlider.value = tMax;
+        updateTime();
+    });
+
+    updateParams();
+</script>
+
+</body>
+</html>

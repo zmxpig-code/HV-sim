@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>雷击避雷线行波传播及过电压分析</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f4f7f6;
+            color: #333;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        h1 { font-size: 24px; color: #2c3e50; text-align: center; }
+        .container {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            max-width: 950px;
+            width: 100%;
+        }
+        canvas {
+            border: 1px solid #ddd;
+            background: #fff;
+            border-radius: 5px;
+            margin-bottom: 20px;
+            width: 100%;
+            height: auto;
+        }
+        .controls {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            gap: 15px;
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid #e9ecef;
+        }
+        .control-group {
+            display: flex;
+            flex-direction: column;
+        }
+        label { margin-bottom: 5px; font-weight: bold; font-size: 14px; }
+        input[type="range"] { width: 100%; cursor: pointer; }
+        .val-display { color: #007bff; font-weight: normal; }
+        .static-var { color: #e67e22; font-style: italic; font-weight: bold; }
+        .btn-container {
+            margin-top: 20px;
+            text-align: center;
+        }
+        button {
+            background-color: #007bff;
+            color: white;
+            border: none;
+            padding: 10px 25px;
+            font-size: 16px;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+        button:hover { background-color: #0056b3; }
+        #results {
+            margin-top: 20px;
+            padding: 15px;
+            background: #e3f2fd;
+            border-left: 5px solid #1976d2;
+            border-radius: 4px;
+            display: none;
+        }
+        .formula-box {
+            background-color: #fff;
+            border-left: 5px solid #e67e22;
+            padding: 15px;
+            margin-bottom: 20px;
+            border-radius: 4px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.05);
+        }
+        .formula-text {
+            color: #c0392b;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 18px;
+            font-weight: bold;
+            display: block;
+            margin-top: 10px;
+        }
+        .legend {
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+            margin-bottom: 10px;
+            font-weight: bold;
+            flex-wrap: wrap;
+        }
+        .legend-item { display: flex; align-items: center; gap: 5px; font-size: 14px; }
+        .color-line { width: 25px; height: 3px; border-radius: 2px; }
+        .dashed { border-top: 3px dashed; height: 0; background: transparent; }
+    </style>
+    <link rel="stylesheet" href="./sim-overlay.css">
+</head>
+<body>
+
+    <div class="container">
+        <h1>雷击避雷线行波传播及过电压分析 (单侧等效模型)</h1>
+        
+        <div class="legend">
+            <div class="legend-item"><div class="color-line dashed" style="border-color: #3498db;"></div> 入射波 (U_inc)</div>
+            <div class="legend-item"><div class="color-line dashed" style="border-color: #e74c3c;"></div> 反射波 (U_ref)</div>
+            <div class="legend-item"><div class="color-line" style="background: #2ecc71; height: 4px;"></div> 合成总电压 (U_total)</div>
+        </div>
+
+        <canvas id="waveCanvas" width="900" height="420"></canvas>
+
+        <div class="controls">
+            <div class="control-group">
+                <label>空间演示时间 t: <span id="timeVal" class="val-display">0.00 μs</span></label>
+                <input type="range" id="timeSlider" min="0" max="6" step="0.02" value="0.8">
+            </div>
+            <div class="control-group">
+                <label>档距 l: <span id="spanVal" class="val-display">300 m</span></label>
+                <input type="range" id="spanSlider" min="100" max="600" step="10" value="300">
+            </div>
+            <div class="control-group">
+                <label>雷击点距中央偏移: <span id="offsetVal" class="val-display">0 m</span></label>
+                <input type="range" id="offsetSlider" min="-150" max="150" step="5" value="0">
+            </div>
+            <div class="control-group">
+                <label>波前时间 T: <span id="frontVal" class="val-display">2.0 μs</span></label>
+                <input type="range" id="frontSlider" min="1.0" max="4.0" step="0.1" value="2.0">
+            </div>
+            <div class="control-group" style="justify-content: center;">
+                <label>雷电流最大值: <span class="static-var">I (变量)</span></label>
+                <label>避雷线波阻抗: <span class="static-var">Zg (变量)</span></label>
+                <label style="color: #7f8c8d; font-size: 12px;">注: 稳态最大参考电压 Um = Zg × I / 4</label>
+            </div>
+        </div>
+
+        <div class="btn-container">
+            <button id="calcBtn">查看雷击点时间-电压波形及峰值</button>
+        </div>
+
+        <div id="results">
+            <h3 style="text-align: center; margin-top: 0; color: #2c3e50;">雷击点时间-电压波形图 (1入射 + 1反射)</h3>
+            
+            <div class="formula-box">
+                <strong>💡 理论合成电压峰值说明：</strong><br>
+                在雷击档距中央的情况下，入射波陡度为 $A = (Z_g / 4) \times a$（其中 $a = I / T$）。反射波走过距离 $l/2$ 并在杆塔全反射后返回雷击点所需的时间为 $t_{ref} = l / v$。<br>
+                因此，合成电压被负反射波截断时的理论峰值为：
+                <span class="formula-text">U_max = (Zg / 4) * a * (l / v)</span>
+            </div>
+
+            <canvas id="timeCanvas" width="900" height="400"></canvas>
+        </div>
+    </div>
+
+<script src="./sim-overlays.js"></script>
+<script>
+        const waveCanvas = document.getElementById('waveCanvas');
+        const waveCtx = waveCanvas.getContext('2d');
+        const timeCanvas = document.getElementById('timeCanvas');
+        const timeCtx = timeCanvas.getContext('2d');
+        
+        const tSlider = document.getElementById('timeSlider');
+        const spanSlider = document.getElementById('spanSlider');
+        const offsetSlider = document.getElementById('offsetSlider');
+        const TSlider = document.getElementById('frontSlider');
+        const resultsDiv = document.getElementById('results');
+        const calcBtn = document.getElementById('calcBtn');
+
+        const v = 300; // 波速 (m/us)
+        const Um = 100; // 仅作为绘图的比例基准 (UI显示为Um)
+        
+        // 联动偏移量滑块
+        spanSlider.addEventListener('input', () => {
+            const l = parseFloat(spanSlider.value);
+            const currentOffset = parseFloat(offsetSlider.value);
+            offsetSlider.min = -l / 2;
+            offsetSlider.max = l / 2;
+            if (currentOffset > l / 2) offsetSlider.value = l / 2;
+            if (currentOffset < -l / 2) offsetSlider.value = -l / 2;
+        });
+
+        // 斜角平顶波生成
+        function getWaveShape(time, T_front) {
+            if (time < 0) return 0;
+            if (time <= T_front) return time / T_front; // 波前线性上升
+            return 1; // 平顶
+        }
+
+        // 计算电压分量 (1个入射波，1个反射波)
+        function calcVoltageComponents(x, t, xs, l, T) {
+            let dist_fwd = Math.abs(x - xs);
+            let u_init = Um * getWaveShape(t - dist_fwd / v, T);
+
+            // 只取距离雷击点最近的那侧杆塔的反射 (默认取右侧)
+            let isRightNearest = xs >= 0;
+            let tower_x = isRightNearest ? l/2 : -l/2;
+            let dist_to_tower = Math.abs(tower_x - xs);
+            let dist_from_tower = Math.abs(tower_x - x);
+            
+            // 负全反射
+            let u_ref = -Um * getWaveShape(t - (dist_to_tower + dist_from_tower) / v, T);
+
+            return { u_init, u_ref, u_total: u_init + u_ref };
+        }
+
+        // 绘制具象化杆塔和绝缘子
+        function drawTower(ctx, x, groundY, wireY) {
+            ctx.strokeStyle = "#555"; ctx.lineWidth = 2; ctx.setLineDash([]);
+            
+            // 塔身主材
+            ctx.beginPath();
+            ctx.moveTo(x - 20, groundY); ctx.lineTo(x, wireY); ctx.lineTo(x + 20, groundY);
+            // 内部交叉桁架
+            for(let y = groundY; y > wireY + 20; y -= 35) {
+                let widthAtY = 20 * (y - wireY) / (groundY - wireY);
+                ctx.moveTo(x - widthAtY, y); ctx.lineTo(x + widthAtY * 0.8, y - 17);
+                ctx.moveTo(x + widthAtY, y); ctx.lineTo(x - widthAtY * 0.8, y - 17);
+            }
+            ctx.stroke();
+
+            // 上横担
+            let crossarm1Y = wireY + 45;
+            ctx.beginPath(); ctx.lineWidth = 3;
+            ctx.moveTo(x - 50, crossarm1Y); ctx.lineTo(x + 50, crossarm1Y);
+            ctx.stroke();
+
+            // 下横担
+            let crossarm2Y = wireY + 85;
+            ctx.beginPath();
+            ctx.moveTo(x - 50, crossarm2Y); ctx.lineTo(x + 50, crossarm2Y);
+            ctx.stroke();
+
+            // 绝缘子串
+            ctx.strokeStyle = "#8e44ad"; ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(x - 45, crossarm1Y); ctx.lineTo(x - 45, crossarm1Y + 20); 
+            ctx.moveTo(x + 45, crossarm1Y); ctx.lineTo(x + 45, crossarm1Y + 20); 
+            ctx.moveTo(x - 45, crossarm2Y); ctx.lineTo(x - 45, crossarm2Y + 20); 
+            ctx.moveTo(x + 45, crossarm2Y); ctx.lineTo(x + 45, crossarm2Y + 20); 
+            ctx.stroke();
+            
+            // 接地标识
+            ctx.strokeStyle = "#333"; ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(x, groundY); ctx.lineTo(x, groundY + 15);
+            ctx.moveTo(x - 10, groundY + 15); ctx.lineTo(x + 10, groundY + 15);
+            ctx.moveTo(x - 5, groundY + 20); ctx.lineTo(x + 5, groundY + 20);
+            ctx.moveTo(x - 2, groundY + 25); ctx.lineTo(x + 2, groundY + 25);
+            ctx.stroke();
+        }
+
+        // 绘制三相导线
+        function drawConductors(ctx, x1, x2, wireY) {
+            ctx.strokeStyle = "#bdc3c7"; ctx.lineWidth = 1.5; ctx.setLineDash([]);
+            let midX = (x1 + x2) / 2;
+            let sag = 30;
+            let y1 = wireY + 45 + 20; 
+            let y2 = wireY + 85 + 20; 
+
+            ctx.beginPath();
+            ctx.moveTo(x1 - 45, y1); ctx.quadraticCurveTo(midX, y1 + sag, x2 - 45, y1); 
+            ctx.moveTo(x1 + 45, y1); ctx.quadraticCurveTo(midX, y1 + sag, x2 + 45, y1); 
+            ctx.moveTo(x1 - 45, y2); ctx.quadraticCurveTo(midX, y2 + sag, x2 - 45, y2); 
+            ctx.moveTo(x1 + 45, y2); ctx.quadraticCurveTo(midX, y2 + sag, x2 + 45, y2); 
+            ctx.stroke();
+        }
+
+        // --- 绘图 1：空间波形 ---
+        function drawSpatialWave() {
+            const t = parseFloat(tSlider.value);
+            const l = parseFloat(spanSlider.value);
+            const xs = parseFloat(offsetSlider.value);
+            const T = parseFloat(TSlider.value);
+
+            document.getElementById('timeVal').innerText = t.toFixed(2) + " μs";
+            document.getElementById('spanVal').innerText = l + " m";
+            document.getElementById('offsetVal').innerText = xs + " m";
+            document.getElementById('frontVal').innerText = T.toFixed(1) + " μs";
+
+            waveCtx.clearRect(0, 0, waveCanvas.width, waveCanvas.height);
+
+            const xOffset = 120;
+            const plotWidth = 660;
+            const wireY = 160; 
+            const groundY = 370; 
+            const yPixelsPerV = 100 / Um; 
+
+            // 1. 地面
+            waveCtx.strokeStyle = "#7f8c8d"; waveCtx.lineWidth = 2; waveCtx.setLineDash([]);
+            waveCtx.beginPath(); waveCtx.moveTo(20, groundY); waveCtx.lineTo(waveCanvas.width - 20, groundY); waveCtx.stroke();
+            
+            const tower1X = xOffset; const tower2X = xOffset + plotWidth;
+            
+            // 2. 输电导线背景
+            drawConductors(waveCtx, tower1X, tower2X, wireY);
+
+            // 3. 绘制杆塔 (依然保留两侧杆塔，方便观察完整物理结构)
+            drawTower(waveCtx, tower1X, groundY, wireY);
+            drawTower(waveCtx, tower2X, groundY, wireY);
+            
+            // 4. 避雷线静态参考线
+            waveCtx.strokeStyle = "#95a5a6"; waveCtx.lineWidth = 1; waveCtx.setLineDash([]);
+            waveCtx.beginPath(); waveCtx.moveTo(tower1X, wireY); waveCtx.lineTo(tower2X, wireY); waveCtx.stroke();
+
+            // 5. 雷击点
+            const strikeScreenX = xOffset + plotWidth / 2 + (xs / l) * plotWidth;
+            waveCtx.fillStyle = "#e74c3c"; waveCtx.beginPath(); 
+            waveCtx.arc(strikeScreenX, wireY, 5, 0, Math.PI*2); waveCtx.fill();
+            waveCtx.fillText("雷击点", strikeScreenX - 15, wireY - 10);
+
+            // 6. 绘制单侧电压波形
+            let pathInit = new Path2D(), pathRef = new Path2D(), pathTotal = new Path2D();
+            let firstPoint = true;
+
+            for(let px = 0; px <= plotWidth; px += 2) {
+                let physical_x = (px / plotWidth) * l - l/2;
+                
+                // 核心修改：只绘制雷击点及右侧的波形，完全隐藏左侧
+                if (physical_x < xs) continue; 
+
+                let v_comps = calcVoltageComponents(physical_x, t, xs, l, T);
+                
+                let pyInit = wireY - v_comps.u_init * yPixelsPerV;
+                let pyRef = wireY - v_comps.u_ref * yPixelsPerV;
+                let pyTotal = wireY - v_comps.u_total * yPixelsPerV;
+
+                if(firstPoint) {
+                    pathInit.moveTo(xOffset + px, pyInit); 
+                    pathRef.moveTo(xOffset + px, pyRef); 
+                    pathTotal.moveTo(xOffset + px, pyTotal);
+                    firstPoint = false;
+                } else {
+                    pathInit.lineTo(xOffset + px, pyInit); 
+                    pathRef.lineTo(xOffset + px, pyRef); 
+                    pathTotal.lineTo(xOffset + px, pyTotal);
+                }
+            }
+
+            // 绘制入射波
+            waveCtx.strokeStyle = "#3498db"; waveCtx.lineWidth = 2; waveCtx.setLineDash([5, 5]); waveCtx.stroke(pathInit);
+            // 绘制反射波
+            waveCtx.strokeStyle = "#e74c3c"; waveCtx.stroke(pathRef);
+            // 绘制合成波
+            waveCtx.strokeStyle = "#2ecc71"; waveCtx.lineWidth = 3; waveCtx.setLineDash([]); waveCtx.stroke(pathTotal);
+
+            // 辅助虚线与标签
+            waveCtx.fillStyle = "#333"; waveCtx.font = "12px Arial";
+            waveCtx.fillText(" + Um", 20, wireY - Um * yPixelsPerV + 5);
+            waveCtx.fillText("   0", 20, wireY + 5);
+            waveCtx.fillText(" - Um", 20, wireY + Um * yPixelsPerV + 5);
+            waveCtx.strokeStyle = "#ecf0f1"; waveCtx.lineWidth = 1; waveCtx.setLineDash([2, 4]);
+            waveCtx.beginPath();
+            waveCtx.moveTo(60, wireY - Um * yPixelsPerV); waveCtx.lineTo(waveCanvas.width - 20, wireY - Um * yPixelsPerV);
+            waveCtx.moveTo(60, wireY + Um * yPixelsPerV); waveCtx.lineTo(waveCanvas.width - 20, wireY + Um * yPixelsPerV);
+            waveCtx.stroke();
+        }
+
+        // --- 绘图 2：时间-电压波形 ---
+        function drawTimeDomainWaveforms() {
+            const l = parseFloat(spanSlider.value);
+            const xs = parseFloat(offsetSlider.value);
+            const T = parseFloat(TSlider.value);
+
+            timeCtx.clearRect(0, 0, timeCanvas.width, timeCanvas.height);
+
+            const xOffset = 80;
+            const plotWidth = 750;
+            const zeroY = 200; 
+            const maxTime = 6; 
+            const yPixelsPerV = 130 / Um;
+
+            timeCtx.strokeStyle = "#333"; timeCtx.lineWidth = 2; timeCtx.setLineDash([]);
+            timeCtx.beginPath();
+            timeCtx.moveTo(xOffset, 20); timeCtx.lineTo(xOffset, timeCanvas.height - 30); // Y轴
+            timeCtx.moveTo(xOffset, zeroY); timeCtx.lineTo(xOffset + plotWidth, zeroY); // X轴
+            timeCtx.stroke();
+
+            timeCtx.strokeStyle = "#ecf0f1"; timeCtx.lineWidth = 1;
+            timeCtx.beginPath();
+            for(let i = 0; i <= maxTime; i++) {
+                let px = xOffset + (i / maxTime) * plotWidth;
+                timeCtx.moveTo(px, 20); timeCtx.lineTo(px, timeCanvas.height - 30);
+                timeCtx.fillStyle = "#666"; timeCtx.fillText(i + " μs", px - 10, timeCanvas.height - 10);
+            }
+            
+            const yLabels = [{val: Um, txt: "Um"}, {val: 0.5*Um, txt: "0.5Um"}, {val: -0.5*Um, txt: "-0.5Um"}, {val: -Um, txt: "-Um"}];
+            yLabels.forEach(lbl => {
+                let py = zeroY - lbl.val * yPixelsPerV;
+                timeCtx.moveTo(xOffset, py); timeCtx.lineTo(xOffset + plotWidth, py);
+                timeCtx.fillStyle = "#333"; timeCtx.fillText(lbl.txt, 20, py + 4);
+            });
+            timeCtx.stroke();
+
+            let pathInit = new Path2D(), pathRef = new Path2D(), pathTotal = new Path2D();
+
+            for(let t = 0; t <= maxTime; t += 0.02) {
+                let px = xOffset + (t / maxTime) * plotWidth;
+                let v_comps = calcVoltageComponents(xs, t, xs, l, T);
+
+                let pyInit = zeroY - v_comps.u_init * yPixelsPerV;
+                let pyRef = zeroY - v_comps.u_ref * yPixelsPerV;
+                let pyTotal = zeroY - v_comps.u_total * yPixelsPerV;
+
+                if (t === 0) {
+                    pathInit.moveTo(px, pyInit); pathRef.moveTo(px, pyRef); pathTotal.moveTo(px, pyTotal);
+                } else {
+                    pathInit.lineTo(px, pyInit); pathRef.lineTo(px, pyRef); pathTotal.lineTo(px, pyTotal);
+                }
+            }
+
+            // 时间图上的波形
+            timeCtx.strokeStyle = "#3498db"; timeCtx.lineWidth = 2; timeCtx.setLineDash([5, 5]); timeCtx.stroke(pathInit);
+            timeCtx.strokeStyle = "#e74c3c"; timeCtx.stroke(pathRef);
+            timeCtx.strokeStyle = "#2ecc71"; timeCtx.lineWidth = 3; timeCtx.setLineDash([]); timeCtx.stroke(pathTotal);
+        }
+
+        // --- 事件监听 ---
+        [tSlider, spanSlider, offsetSlider, TSlider].forEach(slider => {
+            slider.addEventListener('input', () => {
+                drawSpatialWave();
+                if(resultsDiv.style.display === 'block') drawTimeDomainWaveforms();
+            });
+        });
+
+        calcBtn.addEventListener('click', () => {
+            resultsDiv.style.display = 'block';
+            drawTimeDomainWaveforms();
+            
+            const l = parseFloat(spanSlider.value);
+            const xs = parseFloat(offsetSlider.value);
+            
+            // 自动将滑块拨动到刚被截断后的一小段时间，便于观察水平的峰值线
+            const l_min = Math.min(l/2 + xs, l/2 - xs);
+            const t_ref = (2 * l_min) / v;
+            tSlider.value = Math.min(t_ref + 0.5, 6); 
+            drawSpatialWave();
+            
+            resultsDiv.scrollIntoView({ behavior: 'smooth' });
+        });
+
+        spanSlider.dispatchEvent(new Event('input')); 
+        drawSpatialWave();
+    </script>
+</body>
+</html>

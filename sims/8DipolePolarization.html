@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>电介质偶极子极化与热运动仿真 (包含分子间约束)</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f0f2f5;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+        }
+        .container {
+            display: flex;
+            gap: 20px;
+            background: white;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        .canvas-container {
+            position: relative;
+            width: 600px;
+            height: 600px;
+        }
+        canvas {
+            background-color: #ffffff;
+            border: 2px solid #333;
+            border-radius: 4px;
+            width: 600px;
+            height: 600px;
+        }
+        .controls {
+            width: 380px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        .control-group {
+            background: #f8f9fa;
+            padding: 10px 15px;
+            border-radius: 8px;
+            border: 1px solid #dee2e6;
+        }
+        .control-group label {
+            display: block;
+            font-weight: bold;
+            margin-bottom: 8px;
+            font-size: 14px;
+        }
+        .input-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        input[type="range"] {
+            flex-grow: 1;
+        }
+        input[type="number"] {
+            width: 80px;
+            padding: 4px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            text-align: center;
+        }
+        .buttons {
+            display: flex;
+            gap: 10px;
+        }
+        button {
+            flex: 1;
+            padding: 10px;
+            border: none;
+            border-radius: 6px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        #btn-start { background: #4CAF50; color: white; }
+        #btn-start:hover { background: #45a049; }
+        #btn-pause { background: #FF9800; color: white; }
+        #btn-pause:hover { background: #e68a00; }
+        #btn-reset { background: #f44336; color: white; }
+        #btn-reset:hover { background: #da190b; }
+        
+        .stats {
+            background: #e3f2fd;
+            padding: 15px;
+            border-radius: 8px;
+            font-family: monospace;
+            font-size: 14px;
+            line-height: 1.6;
+        }
+        .hints {
+            font-size: 12px;
+            color: #555;
+            margin-top: 5px;
+            line-height: 1.5;
+            background: #fff3e0;
+            padding: 10px;
+            border-radius: 6px;
+            border-left: 4px solid #ff9800;
+        }
+    </style>
+    <link rel="stylesheet" href="./sim-overlay.css">
+</head>
+<body>
+
+<div class="container">
+    <div class="canvas-container">
+        <canvas id="simCanvas"></canvas>
+    </div>
+
+    <div class="controls">
+        <h2>仿真参数设置</h2>
+        
+        <div class="control-group">
+            <label>偶极子数量 (M)</label>
+            <div class="input-row">
+                <input type="range" id="m-slider" min="10" max="5000" step="10" value="300">
+                <input type="number" id="m-input" value="300">
+            </div>
+        </div>
+
+        <div class="control-group">
+            <label>外施电压幅值 (V)</label>
+            <div class="input-row">
+                <input type="range" id="v-slider" min="0" max="1000" step="10" value="100">
+                <input type="number" id="v-input" value="100">
+            </div>
+        </div>
+
+        <div class="control-group">
+            <label>交流电压频率 (1Hz - 10MHz)</label>
+            <div class="input-row">
+                <input type="range" id="f-slider" min="0" max="7" step="0.1" value="0">
+                <input type="number" id="f-input" value="1" title="单位：Hz"> Hz
+            </div>
+        </div>
+
+        <div class="control-group">
+            <label>环境温度 (°C)</label>
+            <div class="input-row">
+                <input type="range" id="t-slider" min="0" max="120" step="1" value="25">
+                <input type="number" id="t-input" value="25">
+            </div>
+        </div>
+
+        <div class="buttons">
+            <button id="btn-start">开始</button>
+            <button id="btn-pause">暂停</button>
+            <button id="btn-reset">重置</button>
+        </div>
+
+        <div class="stats">
+            <strong>实时状态：</strong><br>
+            介质微观状态：<span id="stat-state" style="font-weight:bold;">评估中...</span><br>
+            当前极性：<span id="stat-polarity">等待开始...</span><br>
+            宏观极化度 (P)：<span id="stat-polarization">0.00</span><br>
+            物理仿真时间：<span id="stat-time">0.000</span> s<br>
+            <div style="width: 100%; background: #ccc; height: 10px; margin-top: 5px; border-radius: 5px; overflow: hidden;">
+                <div id="polarization-bar" style="width: 50%; background: #4CAF50; height: 100%; transition: width 0.1s linear;"></div>
+            </div>
+        </div>
+
+        <div class="hints">
+            <b>【物理规律凸显】</b><br>
+            尝试将温度拉到 <b>15度以下</b>：您会观察到介质进入类似“玻璃态”的强锁定状态，偶极子之间强大的空间位阻和分子间作用力使其几乎无法随电场转动（极化度极小）。<br>
+            将温度拉到 <b>90度以上</b>：热运动剧烈，虽然粘度极低，但随机碰撞严重破坏了宏观极化。
+        </div>
+    </div>
+</div>
+
+<script src="./sim-overlays.js"></script>
+<script>
+    const canvas = document.getElementById('simCanvas');
+    const ctx = canvas.getContext('2d');
+    const logicalWidth = 600;
+    const logicalHeight = 600;
+    
+    function setupHighDPICanvas() {
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = logicalWidth * dpr;
+        canvas.height = logicalHeight * dpr;
+        ctx.scale(dpr, dpr);
+    }
+    setupHighDPICanvas();
+    
+    const bindInput = (sliderId, inputId, isLog = false) => {
+        const slider = document.getElementById(sliderId);
+        const input = document.getElementById(inputId);
+        slider.addEventListener('input', () => {
+            input.value = isLog ? Math.round(Math.pow(10, slider.value)) : slider.value;
+            updateParams();
+        });
+        input.addEventListener('input', () => {
+            let val = parseFloat(input.value);
+            if(isLog) {
+                val = Math.max(1, Math.min(10000000, val));
+                slider.value = Math.log10(val);
+            } else {
+                slider.value = val;
+            }
+            updateParams();
+        });
+    };
+
+    bindInput('m-slider', 'm-input');
+    bindInput('v-slider', 'v-input');
+    bindInput('f-slider', 'f-input', true);
+    bindInput('t-slider', 't-input');
+
+    let M = parseInt(document.getElementById('m-input').value);           
+    let V_amp = parseFloat(document.getElementById('v-input').value);       
+    let Freq = parseFloat(document.getElementById('f-input').value);          
+    let Temp = parseFloat(document.getElementById('t-input').value);         
+    
+    const BASE_RELAXATION_TIME = 0.00001; 
+    const MAX_VOLTAGE = 1000;
+    
+    let isRunning = false;
+    let simTime = 0;       
+    let dipoles = [];      
+    let globalScale = 1.0; 
+
+    // --- 偶极子类 ---
+    class Dipole {
+        constructor(x, y, angle) {
+            this.x = x;
+            this.y = y;
+            this.angle = angle;
+            // 记录初始的随机结构角度，用于模拟低温下的分子间结构锁定(位阻)
+            this.initial_angle = angle; 
+        }
+
+        draw(ctx, scaleFactor) {
+            ctx.save();
+            ctx.translate(this.x, this.y);
+            ctx.rotate(this.angle);
+            ctx.scale(scaleFactor, scaleFactor);
+
+            const r = 6;  
+            const l = 12; 
+
+            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = '#111';
+
+            ctx.fillStyle = '#3A82F6';
+            ctx.beginPath();
+            ctx.arc(-l, 0, r, Math.PI/2, Math.PI*1.5);
+            ctx.lineTo(0, -r);
+            ctx.lineTo(0, r);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = '#EF4444';
+            ctx.beginPath();
+            ctx.arc(l, 0, r, -Math.PI/2, Math.PI/2);
+            ctx.lineTo(0, r);
+            ctx.lineTo(0, -r);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = 'white';
+            ctx.font = 'bold 11px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('-', -l, 0);
+            ctx.fillText('+', l, 0);
+
+            ctx.restore();
+        }
+    }
+
+    function recalculateLayout() {
+        const usableW = 560; 
+        const usableH = 540; 
+        const startX = 20;
+        const startY = 30;
+
+        let cols = Math.ceil(Math.sqrt(M * (usableW / usableH)));
+        let rows = Math.ceil(M / cols);
+
+        let cellW = usableW / cols;
+        let cellH = usableH / rows;
+        let minCellSize = Math.min(cellW, cellH);
+
+        globalScale = Math.min(1.2, (minCellSize * 0.9) / 36);
+
+        let newDipoles = [];
+        let count = 0;
+
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+                if (count >= M) break;
+                
+                let cx = startX + c * cellW + cellW / 2;
+                let cy = startY + r * cellH + cellH / 2;
+
+                let maxJitterX = Math.max(0, (cellW - 36 * globalScale) / 2);
+                let maxJitterY = Math.max(0, (cellH - 36 * globalScale) / 2);
+                
+                let jitterX = (Math.random() * 2 - 1) * maxJitterX;
+                let jitterY = (Math.random() * 2 - 1) * maxJitterY;
+
+                let oldAngle = dipoles[count] ? dipoles[count].angle : Math.random() * Math.PI * 2;
+                newDipoles.push(new Dipole(cx + jitterX, cy + jitterY, oldAngle));
+                count++;
+            }
+        }
+        dipoles = newDipoles;
+    }
+
+    function initSimulation() {
+        M = parseInt(document.getElementById('m-input').value);
+        V_amp = parseFloat(document.getElementById('v-input').value);
+        Freq = parseFloat(document.getElementById('f-input').value);
+        Temp = parseFloat(document.getElementById('t-input').value);
+        
+        dipoles = [];
+        recalculateLayout();
+        simTime = 0;
+        drawFrame(0);
+    }
+
+    function updateParams() {
+        let newM = parseInt(document.getElementById('m-input').value);
+        let mChanged = (newM !== M);
+        M = newM;
+
+        V_amp = parseFloat(document.getElementById('v-input').value);
+        Freq = parseFloat(document.getElementById('f-input').value);
+        Temp = parseFloat(document.getElementById('t-input').value);
+        
+        if (mChanged) {
+            recalculateLayout();
+        }
+    }
+
+    // --- 核心物理引擎 ---
+    function updatePhysics() {
+        const dt = 1.0 / (Freq * 120); 
+        simTime += dt;
+
+        // 外部电场驱动力 (归一化到 0~1)
+        const e_field_norm = (V_amp / MAX_VOLTAGE) * Math.sin(2 * Math.PI * Freq * simTime);
+        const external_target_angle = e_field_norm > 0 ? Math.PI/2 : -Math.PI/2;
+        const e_field_drive = Math.abs(e_field_norm);
+        
+        // 【关键优化1】: 非线性粘度骤增。使用指数模型模拟低温下的冻结效应
+        // 80度时粘度因子约为1；0度时约为10^5 (21万倍阻力)，使得响应极慢
+        const viscosity_factor = Math.pow(10, (80 - Temp) / 15); 
+
+        // 【关键优化2】: 偶极子相互影响/结构锁定效应 (Mutual Hindrance)
+        // 温度低于 50 度时，分子间作用力及空间位阻显著增强，强烈试图将偶极子锁死在初始位置
+        const mutual_hindrance = Math.max(0, Math.pow((50 - Temp) / 50, 2)) * 1.5;
+
+        let sumPolarization = 0;
+
+        for(let i=0; i<M; i++) {
+            let p = dipoles[i];
+            
+            if (V_amp > 0) {
+                // 向量叠加：外部电场力 vs 结构锁定约束力
+                let ex = e_field_drive * Math.cos(external_target_angle);
+                let ey = e_field_drive * Math.sin(external_target_angle);
+
+                let hx = mutual_hindrance * Math.cos(p.initial_angle);
+                let hy = mutual_hindrance * Math.sin(p.initial_angle);
+
+                // 有效驱动力的合向量
+                let eff_x = ex + hx;
+                let eff_y = ey + hy;
+                
+                let eff_target = Math.atan2(eff_y, eff_x);
+                let eff_force = Math.sqrt(eff_x*eff_x + eff_y*eff_y);
+
+                // 计算有效驰豫时间，受极高粘度和驱动力共同影响
+                const tau_effective = (BASE_RELAXATION_TIME * viscosity_factor) / (eff_force + 0.001);
+                const W = Math.exp(-dt / tau_effective);
+
+                // 解析更新角度
+                let diff = eff_target - p.angle;
+                diff = Math.atan2(Math.sin(diff), Math.cos(diff)); 
+                p.angle = eff_target - diff * W;
+            }
+
+            // 【关键优化3】: 热运动程度
+            // 引入热噪声，W趋近1（粘度大/被锁死）时噪声表现较小；否则随温度线性上升
+            // W是保留上一帧状态的比例，(1-W)代表可活动的程度
+            const tau_effective_for_noise = (BASE_RELAXATION_TIME * viscosity_factor) / 0.1;
+            const noise_W = Math.exp(-dt / tau_effective_for_noise);
+            const thermal_noise_amp = (Temp / 120.0) * 1.5; 
+            const noise = (Math.random() - 0.5) * thermal_noise_amp * (1 - noise_W + 0.01);
+            p.angle += noise;
+
+            sumPolarization += Math.sin(p.angle);
+        }
+
+        return sumPolarization / M;
+    }
+
+    // --- 渲染逻辑 ---
+    let frameCount = 0;
+    function drawFrame(polarization) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, logicalWidth, logicalHeight);
+
+        const e_field_norm = (V_amp / MAX_VOLTAGE) * Math.sin(2 * Math.PI * Freq * simTime);
+        const topIsAnode = e_field_norm >= 0;
+        const colorAlpha = Math.min(1, Math.abs(e_field_norm) + 0.1);
+
+        ctx.fillStyle = topIsAnode ? `rgba(239, 68, 68, ${colorAlpha})` : `rgba(59, 130, 246, ${colorAlpha})`;
+        ctx.fillRect(0, 0, logicalWidth, 20);
+        ctx.fillStyle = topIsAnode ? `rgba(59, 130, 246, ${colorAlpha})` : `rgba(239, 68, 68, ${colorAlpha})`;
+        ctx.fillRect(0, logicalHeight - 20, logicalWidth, 20);
+
+        ctx.fillStyle = 'white';
+        ctx.font = 'bold 13px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText(topIsAnode ? '阳极 (Anode) +' : '阴极 (Cathode) -', logicalWidth/2, 14);
+        ctx.fillText(topIsAnode ? '阴极 (Cathode) -' : '阳极 (Anode) +', logicalWidth/2, logicalHeight - 6);
+
+        for(let i=0; i<M; i++) {
+            dipoles[i].draw(ctx, globalScale);
+        }
+
+        if (frameCount % 5 === 0) {
+            // 更新介质状态文本
+            let stateHtml = "";
+            if (Temp < 15) {
+                stateHtml = "<span style='color:#3F51B5'>强锁定 (玻璃态，位阻极大约束转向)</span>";
+            } else if (Temp < 40) {
+                stateHtml = "<span style='color:#FF9800'>高粘滞 (偶极子相互影响，极化缓慢)</span>";
+            } else if (Temp <= 85) {
+                stateHtml = "<span style='color:#4CAF50'>活跃 (分子链易段运动，极化充分)</span>";
+            } else {
+                stateHtml = "<span style='color:#F44336'>剧烈热运动 (热扰动破坏极化定向)</span>";
+            }
+            document.getElementById('stat-state').innerHTML = stateHtml;
+
+            document.getElementById('stat-polarity').innerHTML = topIsAnode ? 
+                '<span style="color:#EF4444; font-weight:bold;">上方为正</span>' : 
+                '<span style="color:#3A82F6; font-weight:bold;">上方为负</span>';
+            document.getElementById('stat-polarization').innerText = polarization.toFixed(3);
+            document.getElementById('stat-time').innerText = simTime.toExponential(3);
+            
+            const barWidth = ((polarization + 1) / 2) * 100;
+            document.getElementById('polarization-bar').style.width = barWidth + '%';
+        }
+        frameCount++;
+    }
+
+    let animationId;
+    function animate() {
+        if (!isRunning) return;
+        const pol = updatePhysics();
+        drawFrame(pol);
+        animationId = requestAnimationFrame(animate);
+    }
+
+    document.getElementById('btn-start').addEventListener('click', () => {
+        if (!isRunning) {
+            isRunning = true;
+            animate();
+        }
+    });
+
+    document.getElementById('btn-pause').addEventListener('click', () => {
+        isRunning = false;
+        cancelAnimationFrame(animationId);
+    });
+
+    document.getElementById('btn-reset').addEventListener('click', () => {
+        isRunning = false;
+        cancelAnimationFrame(animationId);
+        initSimulation();
+    });
+
+    window.onload = initSimulation;
+</script>
+
+</body>
+</html>

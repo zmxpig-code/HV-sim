@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>气体放电仿真 (流注放电物理模型)</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            /* 1. 将整个网页背景改为白色 */
+            background-color: #ffffff;
+            /* 2. 全局文字颜色改为深灰色，以在白底上显示 */
+            color: #333333;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            gap: 20px;
+            justify-content: center;
+        }
+        #sim-container {
+            position: relative;
+        }
+        canvas {
+            background-color: #ffffff;
+            /* 边框和阴影调浅，适应亮色主题 */
+            border: 2px solid #ccc;
+            box-shadow: 0 0 15px rgba(0,0,0,0.1);
+            display: block;
+        }
+        .electrode-label {
+            position: absolute;
+            width: 100%;
+            text-align: center;
+            font-weight: bold;
+            font-size: 14px;
+            pointer-events: none;
+        }
+        /* 电极标签颜色稍微加深以提高白底对比度 */
+        .anode { top: -25px; color: #e03131; }
+        .cathode { bottom: -25px; color: #1c7ed6; }
+        
+        #controls {
+            /* 控制面板背景改为极浅的灰色 */
+            background-color: #f8f9fa;
+            padding: 20px;
+            border-radius: 8px;
+            width: 350px;
+            box-shadow: 0 0 15px rgba(0,0,0,0.1);
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            max-height: 85vh;
+            overflow-y: auto;
+        }
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            /* 分割线颜色调浅 */
+            border-bottom: 1px solid #e9ecef;
+            padding-bottom: 10px;
+        }
+        .control-group label {
+            font-size: 13px;
+            /* 标签文字颜色 */
+            color: #555;
+        }
+        .control-group input {
+            /* 输入框背景改为白色，文字深色 */
+            background: #ffffff;
+            border: 1px solid #ced4da;
+            color: #333;
+            padding: 5px;
+            border-radius: 4px;
+        }
+        .stats {
+            /* 统计面板背景改为浅灰色 */
+            background: #e9ecef;
+            padding: 10px;
+            border-radius: 6px;
+            font-family: monospace;
+            font-size: 14px;
+        }
+        .stats span {
+            display: inline-block;
+            width: 100px;
+            margin-bottom: 5px;
+        }
+        .btn-group {
+            display: flex;
+            gap: 10px;
+            margin-top: 10px;
+        }
+        button {
+            flex: 1;
+            padding: 10px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: bold;
+            color: #fff; /* 按钮文字改为白色 */
+            transition: background 0.2s;
+        }
+        /* 调整了按钮的颜色使其在亮色主题下更协调 */
+        #btnStart { background-color: #40c057; }
+        #btnStart:hover { background-color: #2b8a3e; }
+        #btnPause { background-color: #fab005; color: #000; } /* 暂停按钮保持黑色文字 */
+        #btnPause:hover { background-color: #e67700; }
+        #btnReset { background-color: #fa5252; }
+        #btnReset:hover { background-color: #c92a2a; }
+    </style>
+    <link rel="stylesheet" href="./sim-overlay.css">
+</head>
+<body>
+
+<div id="sim-container">
+    <div class="electrode-label anode">阳极 (Anode)</div>
+    <canvas id="simCanvas" width="800" height="800"></canvas>
+    <div class="electrode-label cathode">阴极 (Cathode)</div>
+</div>
+
+<div id="controls">
+    <h3>放电参数设置</h3>
+    
+    <div class="control-group">
+        <label>外施电压 (基础电场强度)</label>
+        <input type="number" id="inpVoltage" value="4.0" step="0.5">
+    </div>
+    <div class="control-group">
+        <label>空间电荷对电场增强系数</label>
+        <input type="number" id="inpSpaceCharge" value="1.5" step="0.1">
+    </div>
+    <div class="control-group">
+        <label>电子运动方向随机扰动程度</label>
+        <input type="number" id="inpRandomness" value="5.0" step="0.5">
+    </div>
+    <div class="control-group">
+        <label>碰撞电离概率 (0 - 0.5)</label>
+        <input type="number" id="inpCollProb" value="0.1" step="0.01" min="0" max="0.5">
+    </div>
+    <div class="control-group">
+        <label>复合概率 (0 - 0.1)</label>
+        <input type="number" id="inpRecombProb" value="0.0050" step="0.0001" min="0" max="0.1">
+    </div>
+    <div class="control-group">
+        <label>复合触发的密度阈值 (同区域粒子数)</label>
+        <input type="number" id="inpThreshold" value="5" step="1" min="1">
+    </div>
+    <div class="control-group">
+        <label>光电离概率 (0 - 0.1)</label>
+        <input type="number" id="inpPhotoProb" value="0.0050" step="0.0001" min="0" max="0.1">
+    </div>
+
+    <div class="stats">
+        <div style="color: #333; margin-bottom: 8px; font-weight: bold;">实时统计 (支持比例抽减)</div>
+        <span style="color: #555">气体分子:</span> <span id="statGas" style="color: #000;">10000</span><br>
+        <span style="color: #1c7ed6">电子数量:</span> <span id="statElec" style="color: #000;">1</span><br>
+        <span style="color: #e03131">正离子数:</span> <span id="statIon" style="color: #000;">0</span><br>
+        <span style="color: #f59f00">光子数量:</span> <span id="statPhoton" style="color: #000;">0</span>
+    </div>
+
+    <div class="btn-group">
+        <button id="btnStart">开始</button>
+        <button id="btnPause">暂停</button>
+        <button id="btnReset">重置</button>
+    </div>
+</div>
+
+<script src="./sim-overlays.js"></script>
+<script>
+    const canvas = document.getElementById('simCanvas');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    const width = canvas.width;
+    const height = canvas.height;
+
+    // UI 元素
+    const statGas = document.getElementById('statGas');
+    const statElec = document.getElementById('statElec');
+    const statIon = document.getElementById('statIon');
+    const statPhoton = document.getElementById('statPhoton');
+    
+    const btnStart = document.getElementById('btnStart');
+    const btnPause = document.getElementById('btnPause');
+    const btnReset = document.getElementById('btnReset');
+
+    // 参数绑定
+    const getConfig = () => ({
+        voltage: parseFloat(document.getElementById('inpVoltage').value),
+        spaceCharge: parseFloat(document.getElementById('inpSpaceCharge').value),
+        randomness: parseFloat(document.getElementById('inpRandomness').value),
+        collProb: parseFloat(document.getElementById('inpCollProb').value),
+        recombProb: parseFloat(document.getElementById('inpRecombProb').value),
+        threshold: parseInt(document.getElementById('inpThreshold').value),
+        photoProb: parseFloat(document.getElementById('inpPhotoProb').value)
+    });
+
+    // 粒子集合
+    let electrons = [];
+    let ions = [];
+    let photons = [];
+    let gas = [];
+    
+    // 常量与抽减算法阈值
+    const TOTAL_GAS = 10000;
+    const PARTICLE_LIMIT = 20000;      
+    const DECIMATE_TARGET = 16000;     
+
+    // 运动基础参数
+    const baseElectronSpeed = 6.0;
+    const baseIonSpeed = baseElectronSpeed / 5.0; // 正离子速度为电子的1/5
+    
+    // 空间网格划分
+    const gridSize = 20; // 较小的网格提供更细致的概率分布
+    const cols = Math.ceil(width / gridSize);
+    const rows = Math.ceil(height / gridSize);
+
+    let isRunning = false;
+    let animationId = null;
+
+    // 全局引力区存储
+    let attractors = [];
+    let netPosSum = 0;
+
+    function initParticles() {
+        electrons = [];
+        ions = [];
+        photons = [];
+        gas = [];
+        attractors = [];
+        netPosSum = 0;
+        
+        for(let i = 0; i < TOTAL_GAS; i++) {
+            gas.push({ x: Math.random() * width, y: Math.random() * height });
+        }
+        
+        electrons.push({ x: width / 2 + (Math.random() * 10 - 5), y: height - 5 });
+
+        updateStats();
+        draw();
+    }
+
+    function decimateParticles(particles) {
+        if (particles.length > PARTICLE_LIMIT) {
+            const keepRatio = DECIMATE_TARGET / particles.length;
+            return particles.filter(() => Math.random() < keepRatio);
+        }
+        return particles;
+    }
+
+    function update() {
+        const config = getConfig();
+
+        // 1. 建立空间网格
+        let grid = new Array(cols * rows).fill(null).map(() => ({ eCount: 0, iCount: 0 }));
+        
+        for(let i=0; i<electrons.length; i++) {
+            let gx = Math.floor(electrons[i].x / gridSize);
+            let gy = Math.floor(electrons[i].y / gridSize);
+            if(gx >= 0 && gx < cols && gy >= 0 && gy < rows) {
+                grid[gy * cols + gx].eCount++;
+            }
+        }
+        for(let i=0; i<ions.length; i++) {
+            let gx = Math.floor(ions[i].x / gridSize);
+            let gy = Math.floor(ions[i].y / gridSize);
+            if(gx >= 0 && gx < cols && gy >= 0 && gy < rows) {
+                grid[gy * cols + gx].iCount++;
+            }
+        }
+
+        // 2. 收集所有净正电荷区域 (构建概率分布引力场)
+        attractors = [];
+        netPosSum = 0;
+        let cumulativeAttractors = [];
+        
+        for (let idx = 0; idx < grid.length; idx++) {
+            let cell = grid[idx];
+            let netPos = cell.iCount - cell.eCount; 
+            
+            // 只有正离子多于电子的区域才能成为引力中心
+            if (netPos > 0) {
+                let gy = Math.floor(idx / cols);
+                let gx = idx % cols;
+                
+                netPosSum += netPos;
+                let attractor = {
+                    x: gx * gridSize + gridSize / 2,
+                    y: gy * gridSize + gridSize / 2,
+                    strength: netPos,
+                    cumWeight: netPosSum // 累积权重，用于后续的轮盘赌随机抽取
+                };
+                attractors.push(attractor);
+                cumulativeAttractors.push(attractor);
+            }
+        }
+
+        // 3. 更新电子 (结合概率分散汇聚)
+        for (let i = electrons.length - 1; i >= 0; i--) {
+            let e = electrons[i];
+            let vy = -config.voltage; 
+            let vx = 0;
+
+            if (cumulativeAttractors.length > 0) {
+                // 轮盘赌算法：根据强度权重随机选取一个引力方块
+                // 强度越高的方块被选中的概率越大，从而实现“宏观上向高密度区汇聚，微观上呈分散状态”
+                let rand = Math.random() * netPosSum;
+                let target = cumulativeAttractors.find(a => a.cumWeight >= rand) || cumulativeAttractors[0];
+
+                let dx = target.x - e.x;
+                let dy = target.y - e.y;
+                let r = Math.sqrt(dx * dx + dy * dy);
+                
+                if (r > 0) {
+                    // 力的大小受整体 netPosSum 支撑，方向指向被选中的分散区域
+                    let force = (config.spaceCharge * Math.min(netPosSum, 3000)) / (r * 0.5 + 30); 
+                    vx += (dx / r) * force;
+                    vy += (dy / r) * force;
+                }
+            }
+
+            vx += (Math.random() - 0.5) * config.randomness;
+            vy += (Math.random() - 0.5) * config.randomness;
+
+            let speed = Math.sqrt(vx*vx + vy*vy);
+            if(speed > baseElectronSpeed * 2) {
+                vx = (vx/speed) * baseElectronSpeed * 2;
+                vy = (vy/speed) * baseElectronSpeed * 2;
+            }
+            
+            e.x += vx;
+            e.y += vy;
+
+            if (e.y <= 0 || e.x < 0 || e.x > width) {
+                electrons.splice(i, 1);
+                continue;
+            }
+
+            let localE = speed / baseElectronSpeed; 
+            if (Math.random() < config.collProb * localE) {
+                if (gas.length > 0) {
+                    gas.pop(); 
+                    electrons.push({ x: e.x + (Math.random()*4-2), y: e.y + (Math.random()*4-2) }); 
+                    ions.push({ x: e.x, y: e.y }); 
+                }
+            }
+        }
+
+        // 4. 更新正离子
+        for (let i = ions.length - 1; i >= 0; i--) {
+            let ion = ions[i];
+            ion.y += baseIonSpeed;
+            if (ion.y >= height) {
+                ions.splice(i, 1);
+            } 
+        }
+
+        // 5. 执行按比例抽减
+        electrons = decimateParticles(electrons);
+        ions = decimateParticles(ions);
+
+        // 6. 复合过程计算
+        let electronsToRemove = new Set();
+        let ionsToRemove = new Set();
+        
+        for (let idx = 0; idx < grid.length; idx++) {
+            let cell = grid[idx];
+            if (cell.eCount >= config.threshold && cell.iCount >= config.threshold) {
+                // 需要重新获取网格内电子和正离子的实际索引进行复合
+                let cell_eIdx = [];
+                let cell_iIdx = [];
+                let gx = idx % cols; let gy = Math.floor(idx / cols);
+                
+                for(let j=0; j<electrons.length; j++) {
+                    if(Math.floor(electrons[j].x/gridSize)===gx && Math.floor(electrons[j].y/gridSize)===gy) cell_eIdx.push(j);
+                }
+                for(let j=0; j<ions.length; j++) {
+                    if(Math.floor(ions[j].x/gridSize)===gx && Math.floor(ions[j].y/gridSize)===gy) cell_iIdx.push(j);
+                }
+
+                for(let k = 0; k < Math.min(cell_eIdx.length, cell_iIdx.length); k++) {
+                    if(Math.random() < config.recombProb) {
+                        let eIndex = cell_eIdx[k];
+                        let iIndex = cell_iIdx[k];
+                        if(!electronsToRemove.has(eIndex) && !ionsToRemove.has(iIndex)) {
+                            electronsToRemove.add(eIndex);
+                            ionsToRemove.add(iIndex);
+                            
+                            let rx = ions[iIndex].x;
+                            let ry = ions[iIndex].y;
+                            photons.push({
+                                x: rx, 
+                                y: ry, 
+                                vx: (Math.random() - 0.5) * 50, 
+                                vy: Math.random() * 30 + 10,    
+                                life: 20 + Math.random() * 40   
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        electrons = electrons.filter((_, i) => !electronsToRemove.has(i));
+        ions = ions.filter((_, i) => !ionsToRemove.has(i));
+
+        // 7. 更新光子 & 光电离过程
+        for (let i = photons.length - 1; i >= 0; i--) {
+            let p = photons[i];
+            p.x += p.vx;
+            p.y += p.vy;
+            p.life--;
+
+            // 光子落点在阴极附近具有极高概率 (4次方分布)
+            let distanceRatio = Math.max(0, Math.min(1, p.y / height));
+            let weight = Math.pow(distanceRatio, 4); 
+            let localizedPhotoProb = config.photoProb * (0.01 + 5.0 * weight);
+
+            if (Math.random() < localizedPhotoProb && gas.length > 0) {
+                gas.pop();
+                electrons.push({ x: p.x, y: p.y });
+                ions.push({ x: p.x, y: p.y });
+                photons.splice(i, 1);
+                continue;
+            }
+
+            if (p.life <= 0 || p.x < 0 || p.x > width || p.y < 0 || p.y > height) {
+                photons.splice(i, 1);
+            }
+        }
+
+        // 8. 守恒约束
+        while (gas.length < TOTAL_GAS) {
+            gas.push({ x: Math.random() * width, y: Math.random() * height });
+        }
+        while(gas.length > TOTAL_GAS) {
+            gas.pop();
+        }
+
+        updateStats();
+    }
+
+    // 绘制画面
+    function draw() {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+
+        ctx.fillStyle = '#ff6b6b'; ctx.fillRect(0, 0, width, 5); 
+        ctx.fillStyle = '#4dabf7'; ctx.fillRect(0, height-5, width, 5); 
+
+        // 【可视化引力热力图】：绿色方块代表净正电荷区域
+        if (attractors.length > 0) {
+            let maxStrength = Math.max(...attractors.map(a => a.strength));
+            for (let a of attractors) {
+                // 根据该网格内正电荷优势强度计算透明度
+                let alpha = 0.05 + 0.35 * (a.strength / maxStrength);
+                ctx.fillStyle = `rgba(0, 255, 0, ${alpha})`;
+                ctx.fillRect(a.x - gridSize/2, a.y - gridSize/2, gridSize, gridSize);
+            }
+        }
+
+        function drawBatch(particles, radius, color) {
+            if(particles.length === 0) return;
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            for(let i=0; i<particles.length; i++) {
+                ctx.moveTo(particles[i].x, particles[i].y);
+                ctx.arc(particles[i].x, particles[i].y, radius, 0, Math.PI * 2);
+            }
+            ctx.fill();
+        }
+
+        drawBatch(gas, 3.5, 'rgba(100, 100, 100, 0.5)');
+        drawBatch(ions, 3.5, '#ff4757');
+        drawBatch(electrons, 1.5, '#1e90ff');
+        drawBatch(photons, 2.0, '#ffa502');
+    }
+
+    function updateStats() {
+        statGas.innerText = gas.length;
+        statElec.innerText = electrons.length;
+        statIon.innerText = ions.length;
+        statPhoton.innerText = photons.length;
+    }
+
+    // 主循环
+    function loop() {
+        if (!isRunning) return;
+        update();
+        draw();
+        animationId = requestAnimationFrame(loop);
+    }
+
+    // 事件绑定
+    btnStart.addEventListener('click', () => {
+        if (!isRunning) {
+            isRunning = true;
+            loop();
+        }
+    });
+
+    btnPause.addEventListener('click', () => {
+        isRunning = false;
+        if (animationId) cancelAnimationFrame(animationId);
+    });
+
+    btnReset.addEventListener('click', () => {
+        isRunning = false;
+        if (animationId) cancelAnimationFrame(animationId);
+        initParticles();
+    });
+
+    // 页面加载时仅初始化画面
+    initParticles();
+
+</script>
+</body>
+</html>

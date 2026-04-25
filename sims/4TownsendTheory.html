@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>汤逊放电仿真 - 增强随机二次发射版</title>
+    <style>
+        body {
+            margin: 0;
+            display: flex;
+            background-color: #f8f9fa;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            height: 100vh;
+            overflow: hidden;
+        }
+        /* 控制面板样式 */
+        #panel {
+            width: 340px;
+            padding: 25px;
+            background: #ffffff;
+            box-shadow: 4px 0 15px rgba(0,0,0,0.05);
+            display: flex;
+            flex-direction: column;
+            z-index: 10;
+        }
+        /* 仿真容器 */
+        #viewport {
+            flex-grow: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background-color: #f0f2f5;
+            position: relative;
+        }
+        canvas {
+            background-color: #ffffff;
+            border: 1px solid #ccc;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+        }
+        .label-plate {
+            position: absolute;
+            font-size: 14px;
+            font-weight: 800;
+            color: #bdc3c7;
+            text-transform: uppercase;
+        }
+        h2 { font-size: 1.4rem; margin: 0 0 20px 0; color: #2c3e50; border-left: 5px solid #3498db; padding-left: 10px; }
+        .group { margin-bottom: 18px; }
+        label { display: block; font-size: 0.9rem; color: #7f8c8d; margin-bottom: 6px; }
+        input[type="range"] { width: 100%; height: 6px; background: #dfe6e9; border-radius: 5px; cursor: pointer; }
+        .val { float: right; color: #3498db; font-family: monospace; font-weight: bold; }
+        
+        /* 统计与按钮 */
+        .stats {
+            margin-top: auto;
+            background: #f1f2f6;
+            padding: 15px;
+            border-radius: 10px;
+        }
+        .stat-row { display: flex; justify-content: space-between; margin-bottom: 5px; font-size: 0.85rem; }
+        .btn-box { display: flex; gap: 10px; margin: 25px 0 15px 0; }
+        button {
+            flex: 1; padding: 12px; border: none; border-radius: 6px; 
+            cursor: pointer; font-weight: bold; transition: all 0.2s;
+        }
+        #start { background: #2ecc71; color: white; }
+        #pause { background: #f1c40f; color: white; }
+        #reset { background: #e74c3c; color: white; }
+        button:hover { filter: brightness(1.1); transform: translateY(-1px); }
+    </style>
+    <link rel="stylesheet" href="./sim-overlay.css">
+</head>
+<body>
+
+<div id="panel">
+    <h2>放电物理仿真</h2>
+    
+    <div class="group">
+        <label>初始电子数 (N): <span id="v-init" class="val">10</span></label>
+        <input type="range" id="i-init" min="0" max="100" value="10">
+    </div>
+
+    <div class="group">
+        <label>碰撞电离概率 (α): <span id="v-alpha" class="val">0.01</span></label>
+        <input type="range" id="i-alpha" min="0" max="0.5" step="0.005" value="0.01">
+    </div>
+
+    <div class="group">
+        <label>阴极二次电离 (γ): <span id="v-gamma" class="val">0.0001</span></label>
+        <input type="range" id="i-gamma" min="0" max="0.01" step="0.0001" value="0.0001">
+    </div>
+
+    <div class="group">
+        <label>电子路径随机度: <span id="v-noise" class="val">2.0</span></label>
+        <input type="range" id="i-noise" min="0" max="15" step="0.5" value="2.0">
+    </div>
+
+    <div class="btn-box">
+        <button id="start">运行</button>
+        <button id="pause">暂停</button>
+        <button id="reset">重置</button>
+    </div>
+
+    <div class="stats">
+        <div class="stat-row"><span>气体分子 (Gas):</span> <strong id="s-gas">10000</strong></div>
+        <div class="stat-row"><span>电子 (Electron):</span> <strong id="s-e" style="color:#3498db">0</strong></div>
+        <div class="stat-row"><span>正离子 (Ion):</span> <strong id="s-ion" style="color:#e74c3c">0</strong></div>
+        <div class="stat-row"><span>总电离计数:</span> <strong id="s-total">0</strong></div>
+    </div>
+</div>
+
+<div id="viewport">
+    <div class="label-plate" style="top: 20px;">阳极 ANODE (+)</div>
+    <canvas id="stage"></canvas>
+    <div class="label-plate" style="bottom: 20px;">阴极 CATHODE (-)</div>
+</div>
+
+<script src="./sim-overlays.js"></script>
+<script>
+/**
+ * 基于汤逊放电模型的实时仿真脚本
+ */
+
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+const DIM = 800;
+canvas.width = canvas.height = DIM;
+
+// 物理常量
+const GAS_TARGET = 10000;
+const R_GAS = 3.5;
+const R_ION = 3.5;
+const R_E = 1.5;
+const VEL_E = 4.5;            // 电子基础速度
+const ION_RATIO = 1/3;        // 正离子与电子速度比 1:3
+
+// 粒子池
+let gasParticles = [];
+let electrons = [];
+let ions = [];
+let totalCount = 0;
+let active = false;
+
+// 获取UI
+const el = {
+    init: document.getElementById('i-init'),
+    alpha: document.getElementById('i-alpha'),
+    gamma: document.getElementById('i-gamma'),
+    noise: document.getElementById('i-noise'),
+    vInit: document.getElementById('v-init'),
+    vAlpha: document.getElementById('v-alpha'),
+    vGamma: document.getElementById('v-gamma'),
+    vNoise: document.getElementById('v-noise')
+};
+
+// 1. 初始化仿真：10000个分子及N个随机电子
+function setup() {
+    gasParticles = [];
+    electrons = [];
+    ions = [];
+    totalCount = 0;
+
+    // 气体分子全区域随机分布
+    for (let i = 0; i < GAS_TARGET; i++) {
+        gasParticles.push({ x: Math.random() * DIM, y: Math.random() * DIM });
+    }
+
+    // 初始电子在整个仿真区域内随机产生
+    const n = parseInt(el.init.value);
+    for (let i = 0; i < n; i++) {
+        electrons.push({ x: Math.random() * DIM, y: Math.random() * DIM });
+    }
+    
+    render();
+    updateStatsUI();
+}
+
+// 维持守恒：实时补全10000个气体分子
+function keepGasConstant() {
+    while (gasParticles.length < GAS_TARGET) {
+        gasParticles.push({ x: Math.random() * DIM, y: Math.random() * DIM });
+    }
+}
+
+// 核心物理循环
+function tick() {
+    if (!active) return;
+
+    const probAlpha = parseFloat(el.alpha.value);
+    const probGamma = parseFloat(el.gamma.value);
+    const noise = parseFloat(el.noise.value);
+
+    // --- 电子运动逻辑 ---
+    for (let i = electrons.length - 1; i >= 0; i--) {
+        let e = electrons[i];
+
+        // 向上漂移 + 随机扰动
+        e.y -= VEL_E;
+        e.x += (Math.random() - 0.5) * noise;
+        e.y += (Math.random() - 0.5) * (noise / 2);
+
+        // 到达阳极消失
+        if (e.y <= 0) {
+            electrons.splice(i, 1);
+            continue;
+        }
+
+        // 碰撞电离：1e + 1Gas -> 2e + 1Ion
+        if (Math.random() < probAlpha) {
+            if (gasParticles.length > 0) {
+                gasParticles.pop(); // 消耗一个分子
+                ions.push({ x: e.x, y: e.y }); // 碰撞点产生正离子
+                electrons.push({ x: e.x, y: e.y }); // 产生新电子（电子崩）
+                totalCount++;
+            }
+        }
+    }
+
+    // --- 正离子运动逻辑 ---
+    for (let i = ions.length - 1; i >= 0; i--) {
+        let ion = ions[i];
+
+        // 向下漂移（速度为电子1/3）
+        ion.y += VEL_E * ION_RATIO;
+
+        // 到达阴极判定
+        if (ion.y >= DIM) {
+            // 【关键修改】：撞击后在阴极横向随机位置产生二次电子
+            if (Math.random() < probGamma) {
+                electrons.push({
+                    x: Math.random() * DIM, // 横向随机位置
+                    y: DIM - 2              // 阴极表面
+                });
+            }
+            ions.splice(i, 1);
+            continue;
+        }
+    }
+
+    keepGasConstant();
+    updateStatsUI();
+}
+
+// 渲染 Canvas
+function render() {
+    ctx.clearRect(0, 0, DIM, DIM);
+
+    // 绘制气体 (灰)
+    ctx.fillStyle = '#dfe6e9';
+    for (let g of gasParticles) {
+        ctx.beginPath();
+        ctx.arc(g.x, g.y, R_GAS, 0, 7);
+        ctx.fill();
+    }
+
+    // 绘制离子 (红)
+    ctx.fillStyle = '#e74c3c';
+    for (let ion of ions) {
+        ctx.beginPath();
+        ctx.arc(ion.x, ion.y, R_ION, 0, 7);
+        ctx.fill();
+    }
+
+    // 绘制电子 (蓝)
+    ctx.fillStyle = '#3498db';
+    for (let e of electrons) {
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, R_E, 0, 7);
+        ctx.fill();
+    }
+}
+
+function updateStatsUI() {
+    document.getElementById('s-gas').innerText = gasParticles.length;
+    document.getElementById('s-e').innerText = electrons.length;
+    document.getElementById('s-ion').innerText = ions.length;
+    document.getElementById('s-total').innerText = totalCount;
+}
+
+// 主循环引擎
+function frame() {
+    tick();
+    render();
+    requestAnimationFrame(frame);
+}
+
+// 事件处理
+document.getElementById('start').onclick = () => active = true;
+document.getElementById('pause').onclick = () => active = false;
+document.getElementById('reset').onclick = setup;
+
+// 滑条数值联动
+[
+    ['i-init', 'v-init'],
+    ['i-alpha', 'v-alpha'],
+    ['i-gamma', 'v-gamma'],
+    ['i-noise', 'v-noise']
+].forEach(pair => {
+    const input = document.getElementById(pair[0]);
+    const display = document.getElementById(pair[1]);
+    input.oninput = () => display.innerText = input.value;
+});
+
+// 启动
+setup();
+frame();
+
+</script>
+</body>
+</html>
